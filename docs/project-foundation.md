@@ -44,7 +44,7 @@ Assignments support `assigned`, `in_progress`, `submitted`, `returned`, `approve
 
 Before queue, detail, or start operations, the API compares active assignment expiration timestamps in UTC. Overdue assignments transition to `expired`, cannot be started, produce an audit event, and return their task to `pending` when no other active assignment remains.
 
-Final submission and downstream review transitions are not exposed yet.
+Phase Four evaluation submission moves the assignment to `submitted`. The evaluation status distinguishes normal `submitted` outcomes from `rejected` outcomes while preserving a single terminal assignment lifecycle state. Downstream reviewer transitions are not exposed yet.
 
 ## Pagination and filtering
 
@@ -69,7 +69,6 @@ Audit events record organization creation, member changes, project creation and 
 ## Intentionally out of scope
 
 - media upload and object storage
-- annotation submissions and the full evaluation form
-- review and rejection workflows
+- reviewer approval, return, adjudication, and reopening
 - dataset export
 - analytics

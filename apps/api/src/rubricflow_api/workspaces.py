@@ -52,6 +52,7 @@ from rubricflow_api.domain_schemas import (
     RubricResponse,
     TaskCreate,
     TaskResponse,
+    ensure_criterion_configuration,
 )
 from rubricflow_api.models import User, UserRole
 
@@ -666,6 +667,14 @@ def update_criterion(
     maximum = values.get("maximum_score", criterion.maximum_score)
     if minimum is not None and maximum is not None and minimum > maximum:
         raise HTTPException(status_code=422, detail="minimum_score cannot exceed maximum_score")
+    try:
+        ensure_criterion_configuration(
+            values.get("criterion_type", criterion.criterion_type),
+            values.get("allowed_options", criterion.allowed_options),
+            values.get("configuration", criterion.configuration),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     for key, value in values.items():
         setattr(criterion, key, value)
     audit(db, request, admin.id, "rubric_criterion_updated", {"criterion_id": str(criterion.id)})

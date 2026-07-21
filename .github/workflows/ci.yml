@@ -69,13 +69,14 @@ jobs:
           project_id="$(jq --raw-output .id /tmp/project.json)"
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --header 'Content-Type: application/json' \
-            --data '{"name":"CI Rubric","version":1}' \
+            --data '{"name":"CI Rubric","version":1,"instructions":{"title":"CI evaluation","rejection_reasons":[{"value":"invalid_media","label":"Invalid media","comment_required":false}]}}' \
             "http://localhost:8000/admin/projects/${project_id}/rubrics" > /tmp/rubric.json
           rubric_id="$(jq --raw-output .id /tmp/rubric.json)"
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --header 'Content-Type: application/json' \
             --data '{"name":"Accuracy","display_order":0,"criterion_type":"numeric_score","minimum_score":1,"maximum_score":5}' \
-            "http://localhost:8000/admin/projects/${project_id}/rubrics/${rubric_id}/criteria" > /dev/null
+            "http://localhost:8000/admin/projects/${project_id}/rubrics/${rubric_id}/criteria" > /tmp/criterion.json
+          criterion_id="$(jq --raw-output .id /tmp/criterion.json)"
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --header 'Content-Type: application/json' \
             --data '{"external_id":"ci-task-1","task_type":"text","source_payload":{"prompt":"Evaluate"},"metadata":{},"priority":1}' \
@@ -93,12 +94,50 @@ jobs:
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --header 'Content-Type: application/json' \
             --data "{\"annotator_id\":\"${annotator_id}\"}" \
-            "http://localhost:8000/admin/tasks/${task_id}/assignments" > /dev/null
+            "http://localhost:8000/admin/tasks/${task_id}/assignments" > /tmp/assignment.json
+          assignment_id="$(jq --raw-output .id /tmp/assignment.json)"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --header 'Content-Type: application/json' \
+            --data '{"external_id":"ci-task-2","task_type":"text","source_payload":{"prompt":"Reject"},"metadata":{},"priority":0}' \
+            "http://localhost:8000/admin/projects/${project_id}/tasks" > /tmp/reject-task.json
+          reject_task_id="$(jq --raw-output .id /tmp/reject-task.json)"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --header 'Content-Type: application/json' \
+            --data "{\"annotator_id\":\"${annotator_id}\"}" \
+            "http://localhost:8000/admin/tasks/${reject_task_id}/assignments" > /tmp/reject-assignment.json
+          reject_assignment_id="$(jq --raw-output .id /tmp/reject-assignment.json)"
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --cookie-jar /tmp/rubricflow-cookies --request POST \
             http://localhost:8000/auth/logout > /dev/null
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' \
             --cookie /tmp/rubricflow-cookies http://localhost:8000/auth/me)" = "401"
+          curl --fail --silent --show-error --cookie-jar /tmp/rubricflow-cookies \
+            --header 'Content-Type: application/json' \
+            --data '{"email":"ci-annotator@example.com","password":"CIAnnotatorPassword1!"}' \
+            http://localhost:8000/auth/login > /dev/null
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --request POST \
+            "http://localhost:8000/annotator/assignments/${assignment_id}/evaluation" > /tmp/evaluation.json
+          evaluation_id="$(jq --raw-output .id /tmp/evaluation.json)"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --request PUT --header 'Content-Type: application/json' \
+            --data "{\"version\":0,\"responses\":[{\"criterion_id\":\"${criterion_id}\",\"numeric_value\":5}]}" \
+            "http://localhost:8000/annotator/evaluations/${evaluation_id}/responses" > /tmp/saved-evaluation.json
+          saved_version="$(jq --raw-output .version /tmp/saved-evaluation.json)"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --request POST --header 'Content-Type: application/json' \
+            --data "{\"version\":${saved_version}}" \
+            "http://localhost:8000/annotator/evaluations/${evaluation_id}/submit" > /tmp/submitted-evaluation.json
+          test "$(jq --raw-output .status /tmp/submitted-evaluation.json)" = "submitted"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --request POST \
+            "http://localhost:8000/annotator/assignments/${reject_assignment_id}/evaluation" > /tmp/reject-evaluation.json
+          reject_evaluation_id="$(jq --raw-output .id /tmp/reject-evaluation.json)"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --request POST --header 'Content-Type: application/json' \
+            --data '{"version":0,"rejection_reason":"invalid_media"}' \
+            "http://localhost:8000/annotator/evaluations/${reject_evaluation_id}/reject" > /tmp/rejected-evaluation.json
+          test "$(jq --raw-output .status /tmp/rejected-evaluation.json)" = "rejected"
       - name: Show service logs
         if: always()
         run: docker compose logs

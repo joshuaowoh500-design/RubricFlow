@@ -16,6 +16,15 @@ def load_migration():
     return module
 
 
+def load_evaluation_migration():
+    path = Path(__file__).parents[1] / "alembic" / "versions" / "20260722_0003_evaluation_engine.py"
+    spec = importlib.util.spec_from_file_location("phase_four_migration", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_phase_three_migration_upgrade_and_downgrade_paths(monkeypatch) -> None:
     migration = load_migration()
     created: list[str] = []
@@ -52,3 +61,53 @@ def test_phase_three_migration_upgrade_and_downgrade_paths(monkeypatch) -> None:
         "task_assignments",
     ]
     assert dropped == list(reversed(created))
+
+
+def test_phase_four_migration_upgrade_and_downgrade_paths(monkeypatch) -> None:
+    migration = load_evaluation_migration()
+    created: list[str] = []
+    dropped: list[str] = []
+    added_columns: list[tuple[str, str]] = []
+    dropped_columns: list[tuple[str, str]] = []
+    monkeypatch.setattr(migration.op, "get_bind", lambda: object())
+    monkeypatch.setattr(
+        migration.op,
+        "create_table",
+        lambda name, *columns, **kwargs: created.append(name),
+    )
+    monkeypatch.setattr(migration.op, "create_index", lambda *args, **kwargs: None)
+    monkeypatch.setattr(migration.op, "alter_column", lambda *args, **kwargs: None)
+    monkeypatch.setattr(migration.op, "create_unique_constraint", lambda *args, **kwargs: None)
+    monkeypatch.setattr(migration.op, "drop_constraint", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        migration.op,
+        "add_column",
+        lambda table, column: added_columns.append((table, column.name)),
+    )
+    monkeypatch.setattr(
+        migration.op,
+        "drop_column",
+        lambda table, column: dropped_columns.append((table, column)),
+    )
+    monkeypatch.setattr(migration.op, "drop_table", lambda name: dropped.append(name))
+    monkeypatch.setattr(migration.evaluation_status, "create", lambda *args, **kwargs: None)
+    monkeypatch.setattr(migration.evaluation_status, "drop", lambda *args, **kwargs: None)
+
+    migration.upgrade()
+    migration.downgrade()
+
+    assert migration.down_revision == "20260721_0002"
+    assert added_columns == [
+        ("rubrics", "instructions"),
+        ("rubric_criteria", "configuration"),
+    ]
+    assert created == [
+        "evaluation_sessions",
+        "evaluation_responses",
+        "evaluation_rejections",
+    ]
+    assert dropped == list(reversed(created))
+    assert dropped_columns == [
+        ("rubric_criteria", "configuration"),
+        ("rubrics", "instructions"),
+    ]

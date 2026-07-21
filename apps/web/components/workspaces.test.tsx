@@ -43,7 +43,7 @@ describe("Phase Three workspace components", () => {
       <CriterionManager
         projectId="project-1"
         rubricId="rubric-1"
-        initialCriteria={[{ id: "criterion-1", rubric_id: "rubric-1", name: "Accuracy", description: null, display_order: 0, criterion_type: "numeric_score", is_required: true, minimum_score: 1, maximum_score: 5, allowed_options: null }]}
+        initialCriteria={[{ id: "criterion-1", rubric_id: "rubric-1", name: "Accuracy", description: null, display_order: 0, criterion_type: "numeric_score", is_required: true, minimum_score: 1, maximum_score: 5, allowed_options: null, configuration: { helper_text: null, render_as: null, comment_required_options: [], exclusive_options: [], is_final_rationale: false, max_length: 10000, max_selected: null } }]}
       />,
     );
     expect(screen.getByText("Accuracy")).toBeInTheDocument();

@@ -1,6 +1,7 @@
 "use client";
 
 import type {
+  AdminEvaluationSummary,
   Assignment,
   OrganizationMembership,
   Page,
@@ -16,10 +17,11 @@ import { useParams } from "next/navigation";
 
 import { CriterionManager } from "../../../../components/criterion-manager";
 import { DashboardShell } from "../../../../components/dashboard-shell";
+import { EvaluationList } from "../../../../components/evaluation-list";
 import { EmptyState, ErrorState, LoadingState } from "../../../../components/request-state";
 import { apiRequest } from "../../../../lib/auth";
 
-const sections = ["Overview", "Members", "Rubrics", "Task batches", "Tasks", "Assignments"] as const;
+const sections = ["Overview", "Members", "Rubrics", "Task batches", "Tasks", "Assignments", "Evaluations"] as const;
 type Section = (typeof sections)[number];
 
 export default function ProjectDetailPage() {
@@ -32,6 +34,7 @@ export default function ProjectDetailPage() {
   const [batches, setBatches] = useState<TaskBatch[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
+  const [evaluations, setEvaluations] = useState<AdminEvaluationSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -39,18 +42,20 @@ export default function ProjectDetailPage() {
     apiRequest<Project>(`/admin/projects/${projectId}`)
       .then(async (loadedProject) => {
         setProject(loadedProject);
-        const [memberPage, loadedRubrics, loadedBatches, taskPage, assignmentPage] = await Promise.all([
+        const [memberPage, loadedRubrics, loadedBatches, taskPage, assignmentPage, evaluationPage] = await Promise.all([
           apiRequest<Page<OrganizationMembership>>(`/admin/organizations/${loadedProject.organization_id}/members`),
           apiRequest<Rubric[]>(`/admin/projects/${projectId}/rubrics`),
           apiRequest<TaskBatch[]>(`/admin/projects/${projectId}/batches`),
           apiRequest<Page<Task>>(`/admin/projects/${projectId}/tasks`),
           apiRequest<Page<Assignment>>(`/admin/projects/${projectId}/assignments`),
+          apiRequest<Page<AdminEvaluationSummary>>(`/admin/projects/${projectId}/evaluations`),
         ]);
         setMembers(memberPage.items);
         setRubrics(loadedRubrics);
         setBatches(loadedBatches);
         setTasks(taskPage.items);
         setAssignments(assignmentPage.items);
+        setEvaluations(evaluationPage.items);
         if (loadedRubrics[0]) {
           setCriteria(await apiRequest<RubricCriterion[]>(`/admin/projects/${projectId}/rubrics/${loadedRubrics[0].id}/criteria`));
         }
@@ -75,6 +80,7 @@ export default function ProjectDetailPage() {
       {section === "Task batches" ? <Batches projectId={projectId} batches={batches} onCreate={(batch) => setBatches([batch, ...batches])} /> : null}
       {section === "Tasks" ? <Tasks projectId={projectId} tasks={tasks} onCreate={(task) => setTasks([task, ...tasks])} /> : null}
       {section === "Assignments" ? <Assignments projectId={projectId} assignments={assignments} tasks={tasks} members={members} onCreate={(assignment) => setAssignments([assignment, ...assignments])} /> : null}
+      {section === "Evaluations" ? <EvaluationList evaluations={evaluations} /> : null}
       {error ? <div className="mt-6"><ErrorState message={error} /></div> : null}
     </DashboardShell>
   );

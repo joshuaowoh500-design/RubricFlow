@@ -97,6 +97,7 @@ export type Rubric = {
   project_id: string;
   name: string;
   description: string | null;
+  instructions: InstructionSnapshot;
   version: number;
   is_active: boolean;
 };
@@ -112,6 +113,7 @@ export type RubricCriterion = {
   minimum_score: number | null;
   maximum_score: number | null;
   allowed_options: string[] | null;
+  configuration: CriterionConfiguration;
 };
 
 export type Task = {
@@ -152,4 +154,158 @@ export type AssignmentQueueItem = Assignment & {
   project_name: string;
   external_id: string;
   priority: number;
+};
+
+export type EvaluationStatus = "draft" | "in_progress" | "submitted" | "rejected" | "locked";
+export type MediaType = "text" | "image" | "audio" | "video";
+export type MediaLayout =
+  | "single"
+  | "side_by_side"
+  | "stacked"
+  | "prompt_and_response"
+  | "preference_pair";
+
+export type MediaItem = {
+  id: string;
+  label: string;
+  media_type: MediaType;
+  url: string | null;
+  text: string | null;
+  language: string | null;
+  role: string | null;
+  alt_text: string | null;
+  copy_allowed: boolean;
+};
+
+export type MediaConfiguration = {
+  layout: MediaLayout;
+  items: MediaItem[];
+};
+
+export type RejectionReasonSnapshot = {
+  value: string;
+  label: string;
+  comment_required: boolean;
+};
+
+export type InstructionSnapshot = {
+  title: string | null;
+  formatted_text: string | null;
+  rejection_guidance: string | null;
+  playback_notes: string | null;
+  rejection_reasons: RejectionReasonSnapshot[];
+};
+
+export type CriterionConfiguration = {
+  helper_text: string | null;
+  render_as: string | null;
+  comment_required_options: string[];
+  exclusive_options: string[];
+  is_final_rationale: boolean;
+  max_length: number;
+  max_selected: number | null;
+};
+
+export type CriterionSnapshot = {
+  id: string;
+  name: string;
+  description: string | null;
+  display_order: number;
+  criterion_type: CriterionType;
+  is_required: boolean;
+  minimum_score: number | null;
+  maximum_score: number | null;
+  allowed_options: string[] | null;
+  configuration: CriterionConfiguration;
+};
+
+export type RubricSnapshot = {
+  id: string;
+  name: string;
+  description: string | null;
+  version: number;
+  instructions: InstructionSnapshot;
+  criteria: CriterionSnapshot[];
+};
+
+export type TaskSnapshot = {
+  id: string;
+  external_id: string;
+  task_type: string;
+  batch_id: string | null;
+  source_payload: Record<string, unknown>;
+  metadata: Record<string, unknown>;
+};
+
+export type ResponseValue = {
+  numeric_value: number | null;
+  boolean_value: boolean | null;
+  text_value: string | null;
+  selected_options: string[] | null;
+};
+
+export type EvaluationResponse = ResponseValue & {
+  id: string;
+  criterion_id: string;
+  criterion_snapshot: CriterionSnapshot;
+  response_type: CriterionType;
+  created_at: string;
+  updated_at: string;
+};
+
+export type EvaluationRejection = {
+  rejection_reason: string;
+  additional_comment: string | null;
+  created_at: string;
+};
+
+export type Evaluation = {
+  id: string;
+  organization_id: string;
+  project_id: string;
+  task_id: string;
+  assignment_id: string;
+  annotator_id: string;
+  rubric_id: string;
+  rubric_version: number;
+  snapshot_schema_version: number;
+  status: EvaluationStatus;
+  version: number;
+  started_at: string;
+  last_saved_at: string | null;
+  submitted_at: string | null;
+  rejected_at: string | null;
+  created_at: string;
+  updated_at: string;
+  task: TaskSnapshot;
+  media: MediaConfiguration;
+  rubric: RubricSnapshot;
+  responses: EvaluationResponse[];
+  rejection: EvaluationRejection | null;
+};
+
+export type EvaluationNavigation = {
+  previous_assignment_id: string | null;
+  next_assignment_id: string | null;
+  current_position: number;
+  total_assignments: number;
+};
+
+export type AdminEvaluationSummary = {
+  id: string;
+  task_external_id: string;
+  task_id: string;
+  annotator_id: string;
+  status: EvaluationStatus;
+  completed_at: string | null;
+  batch_id: string | null;
+  rubric_version: number;
+};
+
+export type AdminEvaluationDetail = Evaluation & {
+  audit_events: Array<{
+    event_type: string;
+    created_at: string;
+    user_id: string | null;
+  }>;
 };

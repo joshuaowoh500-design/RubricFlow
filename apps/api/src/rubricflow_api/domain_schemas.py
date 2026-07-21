@@ -36,6 +36,31 @@ def normalize_options(value: list[str] | None) -> list[str] | None:
     return cleaned
 
 
+def ensure_criterion_configuration(
+    criterion_type: CriterionType,
+    allowed_options: list[str] | None,
+    configuration: dict[str, Any],
+) -> None:
+    from rubricflow_api.evaluation_schemas import CriterionConfiguration
+
+    configured = CriterionConfiguration.model_validate(configuration)
+    option_set = set(allowed_options or [])
+    if criterion_type in (CriterionType.SINGLE_SELECT, CriterionType.MULTI_SELECT):
+        if not option_set:
+            raise ValueError("Select criteria require allowed_options")
+        referenced_options = set(configured.comment_required_options) | set(
+            configured.exclusive_options
+        )
+        if not referenced_options <= option_set:
+            raise ValueError("Criterion configuration references an option that is not allowed")
+        if configured.max_selected is not None and configured.max_selected > len(option_set):
+            raise ValueError("max_selected cannot exceed the number of allowed options")
+    elif configured.comment_required_options or configured.exclusive_options:
+        raise ValueError("Option rules require a select criterion")
+    if configured.is_final_rationale and criterion_type is not CriterionType.TEXT:
+        raise ValueError("Final rationale configuration requires a text criterion")
+
+
 class StrictRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -118,6 +143,14 @@ class RubricCreate(StrictRequest):
     name: str = Field(min_length=2, max_length=160)
     description: str | None = Field(default=None, max_length=5000)
     version: int = Field(default=1, ge=1)
+    instructions: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("instructions")
+    @classmethod
+    def validate_instructions(cls, value: dict[str, Any]) -> dict[str, Any]:
+        from rubricflow_api.evaluation_schemas import InstructionSnapshot
+
+        return InstructionSnapshot.model_validate(value).model_dump(mode="json")
 
 
 class RubricResponse(BaseModel):
@@ -127,6 +160,7 @@ class RubricResponse(BaseModel):
     project_id: uuid.UUID
     name: str
     description: str | None
+    instructions: dict[str, Any]
     version: int
     is_active: bool
     created_by_id: uuid.UUID
@@ -143,6 +177,14 @@ class CriterionCreate(StrictRequest):
     minimum_score: int | None = None
     maximum_score: int | None = None
     allowed_options: list[str] | None = None
+    configuration: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("configuration")
+    @classmethod
+    def validate_configuration_fields(cls, value: dict[str, Any]) -> dict[str, Any]:
+        from rubricflow_api.evaluation_schemas import CriterionConfiguration
+
+        return CriterionConfiguration.model_validate(value).model_dump(mode="json")
 
     @field_validator("allowed_options")
     @classmethod
@@ -157,6 +199,11 @@ class CriterionCreate(StrictRequest):
             and self.minimum_score > self.maximum_score
         ):
             raise ValueError("minimum_score cannot exceed maximum_score")
+        ensure_criterion_configuration(
+            self.criterion_type,
+            self.allowed_options,
+            self.configuration,
+        )
         return self
 
 
@@ -168,6 +215,16 @@ class CriterionUpdate(StrictRequest):
     minimum_score: int | None = None
     maximum_score: int | None = None
     allowed_options: list[str] | None = None
+    configuration: dict[str, Any] | None = None
+
+    @field_validator("configuration")
+    @classmethod
+    def validate_configuration_fields(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        from rubricflow_api.evaluation_schemas import CriterionConfiguration
+
+        return CriterionConfiguration.model_validate(value).model_dump(mode="json")
 
     @field_validator("allowed_options")
     @classmethod
@@ -187,6 +244,7 @@ class CriterionResponse(BaseModel):
     minimum_score: int | None
     maximum_score: int | None
     allowed_options: list[str] | None
+    configuration: dict[str, Any]
     created_at: datetime
     updated_at: datetime
 
@@ -220,6 +278,14 @@ class TaskCreate(StrictRequest):
     source_payload: dict[str, Any]
     metadata: dict[str, Any] = Field(default_factory=dict)
     priority: int = Field(default=0, ge=0)
+
+    @field_validator("source_payload")
+    @classmethod
+    def validate_source_media(cls, value: dict[str, Any]) -> dict[str, Any]:
+        from rubricflow_api.evaluation_schemas import validate_media_payload
+
+        validate_media_payload(value)
+        return value
 
 
 class BulkTaskCreate(StrictRequest):
