@@ -29,6 +29,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -e 'apps/api[dev]'
+      - run: ruff check apps/api
       - run: pytest apps/api/tests
 
   compose:
@@ -43,6 +44,23 @@ jobs:
         run: |
           curl --fail --retry 5 --retry-delay 2 --retry-all-errors http://localhost:8000/health
           curl --fail --retry 5 --retry-delay 2 --retry-all-errors http://localhost:3000
+          docker compose exec --no-TTY api alembic downgrade base
+          docker compose exec --no-TTY api alembic upgrade head
+          docker compose exec --no-TTY api python -m rubricflow_api.bootstrap_admin
+          curl --fail --silent --show-error --cookie-jar /tmp/rubricflow-cookies \
+            --header 'Content-Type: application/json' \
+            --data '{"email":"admin@example.com","password":"replace-before-running-bootstrap"}' \
+            http://localhost:8000/auth/login > /dev/null
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            http://localhost:8000/auth/me > /dev/null
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --cookie-jar /tmp/rubricflow-cookies --request POST \
+            http://localhost:8000/auth/refresh > /dev/null
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --cookie-jar /tmp/rubricflow-cookies --request POST \
+            http://localhost:8000/auth/logout > /dev/null
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --cookie /tmp/rubricflow-cookies http://localhost:8000/auth/me)" = "401"
       - name: Show service logs
         if: always()
         run: docker compose logs

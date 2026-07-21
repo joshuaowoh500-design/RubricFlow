@@ -10,6 +10,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@rubricflow/types':
+        specifier: workspace:*
+        version: link:../../packages/types
       '@rubricflow/ui':
         specifier: workspace:*
         version: link:../../packages/ui

@@ -1,0 +1,65 @@
+import type { AuthenticatedUser, AuthResponse, UserRole } from "@rubricflow/types";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function parseError(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { detail?: string };
+    return body.detail ?? "Request failed";
+  } catch {
+    return "Request failed";
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit, retry = true): Promise<T> {
+  const response = await fetch(`${API_URL}${path}`, {
+    ...init,
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      ...init?.headers,
+    },
+  });
+  if (response.status === 401 && retry && path !== "/auth/login" && path !== "/auth/refresh") {
+    const refreshed = await fetch(`${API_URL}/auth/refresh`, {
+      method: "POST",
+      credentials: "include",
+    });
+    if (refreshed.ok) {
+      return request<T>(path, init, false);
+    }
+  }
+  if (!response.ok) {
+    throw new ApiError(await parseError(response), response.status);
+  }
+  return response.json() as Promise<T>;
+}
+
+export function login(email: string, password: string): Promise<AuthResponse> {
+  return request<AuthResponse>(
+    "/auth/login",
+    { method: "POST", body: JSON.stringify({ email, password }) },
+    false,
+  );
+}
+
+export function getCurrentUser(): Promise<AuthenticatedUser> {
+  return request<AuthenticatedUser>("/auth/me");
+}
+
+export async function logout(): Promise<void> {
+  await request<{ message: string }>("/auth/logout", { method: "POST" }, false);
+}
+
+export function dashboardPathForRole(role: UserRole): "/admin" | "/annotator" {
+  return role === "admin" ? "/admin" : "/annotator";
+}
