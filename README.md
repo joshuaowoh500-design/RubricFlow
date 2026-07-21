@@ -1,6 +1,8 @@
 # RubricFlow
 
-RubricFlow is an enterprise AI evaluation and annotation platform. This repository currently contains only the initial monorepo foundation; authentication, annotation, review, and dataset workflows are intentionally out of scope.
+Enterprise AI evaluation, annotation, review, and dataset management platform for training and validating large language models.
+
+This repository currently contains only the initial monorepo foundation; authentication, annotation, review, and dataset workflows are intentionally out of scope.
 
 ## Repository layout
 
