@@ -1,0 +1,1048 @@
+from __future__ import annotations
+
+import math
+import uuid
+from typing import Annotated, Any
+
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+
+from rubricflow_api.assignment_services import (
+    ACTIVE_ASSIGNMENT_STATUSES,
+    cancel_assignments_for_removed_member,
+    recalculate_task_status,
+)
+from rubricflow_api.audit import record_audit_event
+from rubricflow_api.dependencies import AdminUser, DbSession
+from rubricflow_api.domain_models import (
+    AssignmentStatus,
+    MembershipRole,
+    Organization,
+    OrganizationMembership,
+    Project,
+    ProjectStatus,
+    Rubric,
+    RubricCriterion,
+    Task,
+    TaskAssignment,
+    TaskBatch,
+    TaskStatus,
+)
+from rubricflow_api.domain_schemas import (
+    AssignmentCreate,
+    AssignmentResponse,
+    BatchCreate,
+    BatchResponse,
+    BulkAssignmentCreate,
+    BulkTaskCreate,
+    CriterionCreate,
+    CriterionReorder,
+    CriterionResponse,
+    CriterionUpdate,
+    MembershipCreate,
+    MembershipResponse,
+    OrganizationCreate,
+    OrganizationResponse,
+    Page,
+    ProjectCreate,
+    ProjectResponse,
+    ProjectStatusUpdate,
+    RubricCreate,
+    RubricResponse,
+    TaskCreate,
+    TaskResponse,
+)
+from rubricflow_api.models import User, UserRole
+
+router = APIRouter(prefix="/admin", tags=["admin workspaces"])
+manager_roles = (MembershipRole.OWNER, MembershipRole.ADMIN)
+allowed_project_transitions = {
+    ProjectStatus.DRAFT: {ProjectStatus.ACTIVE, ProjectStatus.ARCHIVED},
+    ProjectStatus.ACTIVE: {
+        ProjectStatus.PAUSED,
+        ProjectStatus.COMPLETED,
+        ProjectStatus.ARCHIVED,
+    },
+    ProjectStatus.PAUSED: {
+        ProjectStatus.ACTIVE,
+        ProjectStatus.COMPLETED,
+        ProjectStatus.ARCHIVED,
+    },
+    ProjectStatus.COMPLETED: {ProjectStatus.ARCHIVED},
+    ProjectStatus.ARCHIVED: set(),
+}
+
+
+def page_result(items: list[Any], page: int, page_size: int, total: int) -> dict[str, Any]:
+    return {
+        "items": items,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "pages": math.ceil(total / page_size) if total else 0,
+    }
+
+
+def audit(
+    db: DbSession,
+    request: Request,
+    user_id: uuid.UUID,
+    event_type: str,
+    details: dict[str, Any],
+) -> None:
+    record_audit_event(
+        db,
+        event_type,
+        True,
+        user_id=user_id,
+        ip_address=request.client.host if request.client else None,
+        details=details,
+    )
+
+
+def manager_membership(
+    db: DbSession, organization_id: uuid.UUID, user_id: uuid.UUID
+) -> OrganizationMembership:
+    membership = db.scalar(
+        select(OrganizationMembership).where(
+            OrganizationMembership.organization_id == organization_id,
+            OrganizationMembership.user_id == user_id,
+            OrganizationMembership.is_active.is_(True),
+            OrganizationMembership.membership_role.in_(manager_roles),
+        )
+    )
+    if membership is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+    return membership
+
+
+def managed_organization(
+    db: DbSession, organization_id: uuid.UUID, user_id: uuid.UUID
+) -> Organization:
+    manager_membership(db, organization_id, user_id)
+    organization = db.get(Organization, organization_id)
+    if organization is None or not organization.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+    return organization
+
+
+def managed_project(db: DbSession, project_id: uuid.UUID, user_id: uuid.UUID) -> Project:
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+    manager_membership(db, project.organization_id, user_id)
+    return project
+
+
+def project_rubric(
+    db: DbSession, project_id: uuid.UUID, rubric_id: uuid.UUID, user_id: uuid.UUID
+) -> tuple[Project, Rubric]:
+    project = managed_project(db, project_id, user_id)
+    rubric = db.scalar(
+        select(Rubric).where(Rubric.id == rubric_id, Rubric.project_id == project.id)
+    )
+    if rubric is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rubric not found")
+    return project, rubric
+
+
+def checked_batch(db: DbSession, project_id: uuid.UUID, batch_id: uuid.UUID | None) -> None:
+    if batch_id is None:
+        return
+    exists = db.scalar(
+        select(TaskBatch.id).where(TaskBatch.id == batch_id, TaskBatch.project_id == project_id)
+    )
+    if exists is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid task batch")
+
+
+def eligible_annotator(db: DbSession, organization_id: uuid.UUID, user_id: uuid.UUID) -> User:
+    user = db.get(User, user_id)
+    membership = db.scalar(
+        select(OrganizationMembership).where(
+            OrganizationMembership.organization_id == organization_id,
+            OrganizationMembership.user_id == user_id,
+            OrganizationMembership.membership_role == MembershipRole.ANNOTATOR,
+            OrganizationMembership.is_active.is_(True),
+        )
+    )
+    if (
+        user is None
+        or user.role is not UserRole.ANNOTATOR
+        or not user.is_active
+        or membership is None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Annotator must be an active organization member",
+        )
+    return user
+
+
+def make_task(project: Project, payload: TaskCreate, creator_id: uuid.UUID) -> Task:
+    return Task(
+        organization_id=project.organization_id,
+        project_id=project.id,
+        batch_id=payload.batch_id,
+        external_id=payload.external_id,
+        task_type=payload.task_type,
+        source_payload=payload.source_payload,
+        task_metadata=payload.metadata,
+        priority=payload.priority,
+        created_by_id=creator_id,
+    )
+
+
+def make_assignment(
+    db: DbSession,
+    task: Task,
+    payload: AssignmentCreate,
+    assigned_by_id: uuid.UUID,
+) -> TaskAssignment:
+    eligible_annotator(db, task.organization_id, payload.annotator_id)
+    duplicate = db.scalar(
+        select(TaskAssignment.id).where(
+            TaskAssignment.task_id == task.id,
+            TaskAssignment.annotator_id == payload.annotator_id,
+            TaskAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
+        )
+    )
+    if duplicate is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Active assignment already exists"
+        )
+    task.status = TaskStatus.ASSIGNED
+    return TaskAssignment(
+        task_id=task.id,
+        annotator_id=payload.annotator_id,
+        assigned_by_id=assigned_by_id,
+        expires_at=payload.expires_at,
+    )
+
+
+@router.post(
+    "/organizations", response_model=OrganizationResponse, status_code=status.HTTP_201_CREATED
+)
+def create_organization(
+    payload: OrganizationCreate, request: Request, db: DbSession, admin: AdminUser
+) -> Organization:
+    organization = Organization(name=payload.name, slug=payload.slug, created_by_id=admin.id)
+    db.add(organization)
+    try:
+        db.flush()
+        db.add(
+            OrganizationMembership(
+                organization_id=organization.id,
+                user_id=admin.id,
+                membership_role=MembershipRole.OWNER,
+            )
+        )
+        audit(
+            db, request, admin.id, "organization_created", {"organization_id": str(organization.id)}
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Slug already exists"
+        ) from None
+    db.refresh(organization)
+    return organization
+
+
+@router.get("/organizations", response_model=Page[OrganizationResponse])
+def list_organizations(
+    db: DbSession,
+    admin: AdminUser,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+) -> dict[str, Any]:
+    membership_filter = (
+        OrganizationMembership.user_id == admin.id,
+        OrganizationMembership.is_active.is_(True),
+        OrganizationMembership.membership_role.in_(manager_roles),
+    )
+    total = (
+        db.scalar(
+            select(func.count(Organization.id))
+            .join(OrganizationMembership)
+            .where(*membership_filter, Organization.is_active.is_(True))
+        )
+        or 0
+    )
+    items = list(
+        db.scalars(
+            select(Organization)
+            .join(OrganizationMembership)
+            .where(*membership_filter, Organization.is_active.is_(True))
+            .order_by(Organization.name)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    )
+    return page_result(items, page, page_size, total)
+
+
+@router.post(
+    "/organizations/{organization_id}/members",
+    response_model=MembershipResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_member(
+    organization_id: uuid.UUID,
+    payload: MembershipCreate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> OrganizationMembership:
+    managed_organization(db, organization_id, admin.id)
+    actor_membership = manager_membership(db, organization_id, admin.id)
+    if (
+        payload.membership_role is MembershipRole.OWNER
+        and actor_membership.membership_role is not MembershipRole.OWNER
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only an organization owner may grant ownership",
+        )
+    user = db.get(User, payload.user_id)
+    expected_role = (
+        UserRole.ANNOTATOR
+        if payload.membership_role is MembershipRole.ANNOTATOR
+        else UserRole.ADMIN
+    )
+    if user is None or not user.is_active or user.role is not expected_role:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="User role is incompatible"
+        )
+    existing = db.scalar(
+        select(OrganizationMembership).where(
+            OrganizationMembership.organization_id == organization_id,
+            OrganizationMembership.user_id == payload.user_id,
+        )
+    )
+    if existing is not None:
+        if existing.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="Member already exists"
+            )
+        existing.is_active = True
+        existing.membership_role = payload.membership_role
+        membership = existing
+    else:
+        membership = OrganizationMembership(
+            organization_id=organization_id,
+            user_id=payload.user_id,
+            membership_role=payload.membership_role,
+        )
+        db.add(membership)
+    db.flush()
+    audit(
+        db,
+        request,
+        admin.id,
+        "organization_member_added",
+        {"organization_id": str(organization_id), "user_id": str(payload.user_id)},
+    )
+    db.commit()
+    db.refresh(membership)
+    return membership
+
+
+@router.get("/organizations/{organization_id}/members", response_model=Page[MembershipResponse])
+def list_members(
+    organization_id: uuid.UUID,
+    db: DbSession,
+    admin: AdminUser,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+) -> dict[str, Any]:
+    managed_organization(db, organization_id, admin.id)
+    filters = (
+        OrganizationMembership.organization_id == organization_id,
+        OrganizationMembership.is_active.is_(True),
+    )
+    total = db.scalar(select(func.count()).select_from(OrganizationMembership).where(*filters)) or 0
+    items = list(
+        db.scalars(
+            select(OrganizationMembership)
+            .where(*filters)
+            .order_by(OrganizationMembership.created_at)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    )
+    return page_result(items, page, page_size, total)
+
+
+@router.delete("/organizations/{organization_id}/members/{user_id}", status_code=204)
+def remove_member(
+    organization_id: uuid.UUID,
+    user_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> None:
+    membership = manager_membership(db, organization_id, admin.id)
+    target = db.scalar(
+        select(OrganizationMembership).where(
+            OrganizationMembership.organization_id == organization_id,
+            OrganizationMembership.user_id == user_id,
+            OrganizationMembership.is_active.is_(True),
+        )
+    )
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+    if target.membership_role is MembershipRole.OWNER:
+        if membership.membership_role is not MembershipRole.OWNER:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only an organization owner may remove an owner",
+            )
+        active_owner_count = db.scalar(
+            select(func.count())
+            .select_from(OrganizationMembership)
+            .where(
+                OrganizationMembership.organization_id == organization_id,
+                OrganizationMembership.membership_role == MembershipRole.OWNER,
+                OrganizationMembership.is_active.is_(True),
+            )
+        )
+        if active_owner_count == 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot remove the final active organization owner",
+            )
+    if target.id == membership.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot remove yourself"
+        )
+    if target.membership_role is MembershipRole.ANNOTATOR:
+        cancel_assignments_for_removed_member(
+            db,
+            organization_id=organization_id,
+            annotator_id=target.user_id,
+            actor_id=admin.id,
+            ip_address=request.client.host if request.client else None,
+        )
+    target.is_active = False
+    audit(
+        db,
+        request,
+        admin.id,
+        "organization_member_removed",
+        {"organization_id": str(organization_id), "user_id": str(user_id)},
+    )
+    db.commit()
+
+
+@router.post(
+    "/organizations/{organization_id}/projects",
+    response_model=ProjectResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_project(
+    organization_id: uuid.UUID,
+    payload: ProjectCreate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> Project:
+    managed_organization(db, organization_id, admin.id)
+    project = Project(
+        organization_id=organization_id,
+        created_by_id=admin.id,
+        **payload.model_dump(),
+    )
+    db.add(project)
+    try:
+        db.flush()
+        audit(db, request, admin.id, "project_created", {"project_id": str(project.id)})
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Project slug already exists"
+        ) from None
+    db.refresh(project)
+    return project
+
+
+@router.get("/organizations/{organization_id}/projects", response_model=Page[ProjectResponse])
+def list_projects(
+    organization_id: uuid.UUID,
+    db: DbSession,
+    admin: AdminUser,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    project_status: Annotated[ProjectStatus | None, Query(alias="status")] = None,
+) -> dict[str, Any]:
+    managed_organization(db, organization_id, admin.id)
+    filters: list[Any] = [Project.organization_id == organization_id]
+    if project_status is not None:
+        filters.append(Project.status == project_status)
+    total = db.scalar(select(func.count()).select_from(Project).where(*filters)) or 0
+    items = list(
+        db.scalars(
+            select(Project)
+            .where(*filters)
+            .order_by(Project.created_at.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    )
+    return page_result(items, page, page_size, total)
+
+
+@router.get("/projects/{project_id}", response_model=ProjectResponse)
+def get_project(project_id: uuid.UUID, db: DbSession, admin: AdminUser) -> Project:
+    return managed_project(db, project_id, admin.id)
+
+
+@router.get("/projects/{project_id}/members", response_model=Page[MembershipResponse])
+def list_project_members(
+    project_id: uuid.UUID,
+    db: DbSession,
+    admin: AdminUser,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+) -> dict[str, Any]:
+    project = managed_project(db, project_id, admin.id)
+    filters = (
+        OrganizationMembership.organization_id == project.organization_id,
+        OrganizationMembership.is_active.is_(True),
+    )
+    total = db.scalar(select(func.count()).select_from(OrganizationMembership).where(*filters)) or 0
+    items = list(
+        db.scalars(
+            select(OrganizationMembership)
+            .where(*filters)
+            .order_by(OrganizationMembership.created_at)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    )
+    return page_result(items, page, page_size, total)
+
+
+@router.patch("/projects/{project_id}/status", response_model=ProjectResponse)
+def update_project_status(
+    project_id: uuid.UUID,
+    payload: ProjectStatusUpdate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> Project:
+    project = managed_project(db, project_id, admin.id)
+    if payload.status == project.status:
+        return project
+    if payload.status not in allowed_project_transitions[project.status]:
+        raise HTTPException(status_code=409, detail="Invalid project status transition")
+    previous = project.status
+    project.status = payload.status
+    audit(
+        db,
+        request,
+        admin.id,
+        "project_status_changed",
+        {"project_id": str(project.id), "from": previous.value, "to": project.status.value},
+    )
+    db.commit()
+    db.refresh(project)
+    return project
+
+
+@router.post(
+    "/projects/{project_id}/rubrics",
+    response_model=RubricResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_rubric(
+    project_id: uuid.UUID,
+    payload: RubricCreate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> Rubric:
+    project = managed_project(db, project_id, admin.id)
+    rubric = Rubric(
+        organization_id=project.organization_id,
+        project_id=project.id,
+        created_by_id=admin.id,
+        **payload.model_dump(),
+    )
+    db.add(rubric)
+    try:
+        db.flush()
+        audit(db, request, admin.id, "rubric_created", {"rubric_id": str(rubric.id)})
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Rubric version already exists") from None
+    db.refresh(rubric)
+    return rubric
+
+
+@router.get("/projects/{project_id}/rubrics", response_model=list[RubricResponse])
+def list_rubrics(project_id: uuid.UUID, db: DbSession, admin: AdminUser) -> list[Rubric]:
+    managed_project(db, project_id, admin.id)
+    return list(
+        db.scalars(
+            select(Rubric).where(Rubric.project_id == project_id).order_by(Rubric.version.desc())
+        )
+    )
+
+
+@router.post(
+    "/projects/{project_id}/rubrics/{rubric_id}/criteria",
+    response_model=CriterionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_criterion(
+    project_id: uuid.UUID,
+    rubric_id: uuid.UUID,
+    payload: CriterionCreate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> RubricCriterion:
+    _, rubric = project_rubric(db, project_id, rubric_id, admin.id)
+    criterion = RubricCriterion(rubric_id=rubric.id, **payload.model_dump())
+    db.add(criterion)
+    try:
+        db.flush()
+        audit(
+            db, request, admin.id, "rubric_criterion_created", {"criterion_id": str(criterion.id)}
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Criterion order already exists") from None
+    db.refresh(criterion)
+    return criterion
+
+
+@router.get(
+    "/projects/{project_id}/rubrics/{rubric_id}/criteria",
+    response_model=list[CriterionResponse],
+)
+def list_criteria(
+    project_id: uuid.UUID, rubric_id: uuid.UUID, db: DbSession, admin: AdminUser
+) -> list[RubricCriterion]:
+    project_rubric(db, project_id, rubric_id, admin.id)
+    return list(
+        db.scalars(
+            select(RubricCriterion)
+            .where(RubricCriterion.rubric_id == rubric_id)
+            .order_by(RubricCriterion.display_order)
+        )
+    )
+
+
+@router.patch(
+    "/projects/{project_id}/rubrics/{rubric_id}/criteria/{criterion_id}",
+    response_model=CriterionResponse,
+)
+def update_criterion(
+    project_id: uuid.UUID,
+    rubric_id: uuid.UUID,
+    criterion_id: uuid.UUID,
+    payload: CriterionUpdate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> RubricCriterion:
+    project_rubric(db, project_id, rubric_id, admin.id)
+    criterion = db.scalar(
+        select(RubricCriterion).where(
+            RubricCriterion.id == criterion_id, RubricCriterion.rubric_id == rubric_id
+        )
+    )
+    if criterion is None:
+        raise HTTPException(status_code=404, detail="Criterion not found")
+    values = payload.model_dump(exclude_unset=True)
+    minimum = values.get("minimum_score", criterion.minimum_score)
+    maximum = values.get("maximum_score", criterion.maximum_score)
+    if minimum is not None and maximum is not None and minimum > maximum:
+        raise HTTPException(status_code=422, detail="minimum_score cannot exceed maximum_score")
+    for key, value in values.items():
+        setattr(criterion, key, value)
+    audit(db, request, admin.id, "rubric_criterion_updated", {"criterion_id": str(criterion.id)})
+    db.commit()
+    db.refresh(criterion)
+    return criterion
+
+
+@router.delete(
+    "/projects/{project_id}/rubrics/{rubric_id}/criteria/{criterion_id}", status_code=204
+)
+def delete_criterion(
+    project_id: uuid.UUID,
+    rubric_id: uuid.UUID,
+    criterion_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> None:
+    project_rubric(db, project_id, rubric_id, admin.id)
+    criterion = db.scalar(
+        select(RubricCriterion).where(
+            RubricCriterion.id == criterion_id, RubricCriterion.rubric_id == rubric_id
+        )
+    )
+    if criterion is None:
+        raise HTTPException(status_code=404, detail="Criterion not found")
+    db.delete(criterion)
+    audit(db, request, admin.id, "rubric_criterion_deleted", {"criterion_id": str(criterion_id)})
+    db.commit()
+
+
+@router.post(
+    "/projects/{project_id}/rubrics/{rubric_id}/criteria/reorder",
+    response_model=list[CriterionResponse],
+)
+def reorder_criteria(
+    project_id: uuid.UUID,
+    rubric_id: uuid.UUID,
+    payload: CriterionReorder,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> list[RubricCriterion]:
+    project_rubric(db, project_id, rubric_id, admin.id)
+    criteria = list(
+        db.scalars(select(RubricCriterion).where(RubricCriterion.rubric_id == rubric_id))
+    )
+    by_id = {criterion.id: criterion for criterion in criteria}
+    if len(payload.criterion_ids) != len(set(payload.criterion_ids)) or set(
+        payload.criterion_ids
+    ) != set(by_id):
+        raise HTTPException(
+            status_code=422, detail="Reorder must include each criterion exactly once"
+        )
+    temporary_base = max((criterion.display_order for criterion in criteria), default=0) + len(
+        criteria
+    )
+    for index, criterion in enumerate(criteria, start=1):
+        criterion.display_order = temporary_base + index
+    db.flush()
+    for index, criterion_id in enumerate(payload.criterion_ids):
+        by_id[criterion_id].display_order = index
+    audit(db, request, admin.id, "rubric_criteria_reordered", {"rubric_id": str(rubric_id)})
+    db.commit()
+    return [by_id[criterion_id] for criterion_id in payload.criterion_ids]
+
+
+@router.post(
+    "/projects/{project_id}/batches",
+    response_model=BatchResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_batch(
+    project_id: uuid.UUID,
+    payload: BatchCreate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> TaskBatch:
+    project = managed_project(db, project_id, admin.id)
+    batch = TaskBatch(project_id=project.id, created_by_id=admin.id, **payload.model_dump())
+    db.add(batch)
+    db.flush()
+    audit(db, request, admin.id, "task_batch_created", {"batch_id": str(batch.id)})
+    db.commit()
+    db.refresh(batch)
+    return batch
+
+
+@router.get("/projects/{project_id}/batches", response_model=list[BatchResponse])
+def list_batches(project_id: uuid.UUID, db: DbSession, admin: AdminUser) -> list[TaskBatch]:
+    managed_project(db, project_id, admin.id)
+    return list(
+        db.scalars(
+            select(TaskBatch)
+            .where(TaskBatch.project_id == project_id)
+            .order_by(TaskBatch.created_at.desc())
+        )
+    )
+
+
+@router.post(
+    "/projects/{project_id}/tasks",
+    response_model=TaskResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_task(
+    project_id: uuid.UUID,
+    payload: TaskCreate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> Task:
+    project = managed_project(db, project_id, admin.id)
+    checked_batch(db, project.id, payload.batch_id)
+    task = make_task(project, payload, admin.id)
+    db.add(task)
+    try:
+        db.flush()
+        audit(db, request, admin.id, "task_created", {"task_id": str(task.id)})
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Task external_id already exists") from None
+    db.refresh(task)
+    return task
+
+
+@router.post(
+    "/projects/{project_id}/tasks/bulk",
+    response_model=list[TaskResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+def bulk_create_tasks(
+    project_id: uuid.UUID,
+    payload: BulkTaskCreate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> list[Task]:
+    project = managed_project(db, project_id, admin.id)
+    if len({item.external_id for item in payload.tasks}) != len(payload.tasks):
+        raise HTTPException(status_code=422, detail="external_id values must be unique")
+    tasks: list[Task] = []
+    for item in payload.tasks:
+        checked_batch(db, project.id, item.batch_id)
+        task = make_task(project, item, admin.id)
+        db.add(task)
+        tasks.append(task)
+    try:
+        db.flush()
+        audit(
+            db,
+            request,
+            admin.id,
+            "tasks_bulk_created",
+            {"project_id": str(project.id), "count": len(tasks)},
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="One or more external_id values already exist"
+        ) from None
+    return tasks
+
+
+@router.get("/projects/{project_id}/tasks", response_model=Page[TaskResponse])
+def list_tasks(
+    project_id: uuid.UUID,
+    db: DbSession,
+    admin: AdminUser,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    task_status: Annotated[TaskStatus | None, Query(alias="status")] = None,
+    batch_id: uuid.UUID | None = None,
+    annotator_id: uuid.UUID | None = None,
+    priority: int | None = Query(default=None, ge=0),
+    external_id: str | None = None,
+) -> dict[str, Any]:
+    managed_project(db, project_id, admin.id)
+    filters: list[Any] = [Task.project_id == project_id]
+    if task_status is not None:
+        filters.append(Task.status == task_status)
+    if batch_id is not None:
+        filters.append(Task.batch_id == batch_id)
+    if priority is not None:
+        filters.append(Task.priority == priority)
+    if external_id is not None:
+        filters.append(Task.external_id.ilike(f"%{external_id}%"))
+    statement = select(Task)
+    count_statement = select(func.count(func.distinct(Task.id))).select_from(Task)
+    if annotator_id is not None:
+        statement = statement.join(TaskAssignment)
+        count_statement = count_statement.join(TaskAssignment)
+        filters.extend(
+            [
+                TaskAssignment.annotator_id == annotator_id,
+                TaskAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
+            ]
+        )
+    total = db.scalar(count_statement.where(*filters)) or 0
+    items = list(
+        db.scalars(
+            statement.where(*filters)
+            .order_by(Task.priority.desc(), Task.created_at)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        ).unique()
+    )
+    return page_result(items, page, page_size, total)
+
+
+@router.post(
+    "/tasks/{task_id}/assignments",
+    response_model=AssignmentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_assignment(
+    task_id: uuid.UUID,
+    payload: AssignmentCreate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> TaskAssignment:
+    task = db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    manager_membership(db, task.organization_id, admin.id)
+    assignment = make_assignment(db, task, payload, admin.id)
+    db.add(assignment)
+    try:
+        db.flush()
+        audit(db, request, admin.id, "task_assigned", {"assignment_id": str(assignment.id)})
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Active assignment already exists") from None
+    db.refresh(assignment)
+    return assignment
+
+
+@router.post(
+    "/projects/{project_id}/assignments/bulk",
+    response_model=list[AssignmentResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+def bulk_create_assignments(
+    project_id: uuid.UUID,
+    payload: BulkAssignmentCreate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> list[TaskAssignment]:
+    project = managed_project(db, project_id, admin.id)
+    assignments: list[TaskAssignment] = []
+    seen: set[tuple[uuid.UUID, uuid.UUID]] = set()
+    for item in payload.assignments:
+        key = (item.task_id, item.annotator_id)
+        if key in seen:
+            raise HTTPException(status_code=422, detail="Duplicate assignment in request")
+        seen.add(key)
+        task = db.scalar(select(Task).where(Task.id == item.task_id, Task.project_id == project.id))
+        if task is None:
+            raise HTTPException(status_code=400, detail="Task does not belong to project")
+        assignment = make_assignment(
+            db,
+            task,
+            AssignmentCreate(annotator_id=item.annotator_id, expires_at=item.expires_at),
+            admin.id,
+        )
+        db.add(assignment)
+        assignments.append(assignment)
+    try:
+        db.flush()
+        audit(
+            db,
+            request,
+            admin.id,
+            "tasks_bulk_assigned",
+            {"project_id": str(project.id), "count": len(assignments)},
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="One or more active assignments exist"
+        ) from None
+    return assignments
+
+
+@router.get("/projects/{project_id}/assignments", response_model=Page[AssignmentResponse])
+def list_assignments(
+    project_id: uuid.UUID,
+    db: DbSession,
+    admin: AdminUser,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    assignment_status: Annotated[AssignmentStatus | None, Query(alias="status")] = None,
+    annotator_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    managed_project(db, project_id, admin.id)
+    filters: list[Any] = [Task.project_id == project_id]
+    if assignment_status is not None:
+        filters.append(TaskAssignment.status == assignment_status)
+    if annotator_id is not None:
+        filters.append(TaskAssignment.annotator_id == annotator_id)
+    total = (
+        db.scalar(select(func.count()).select_from(TaskAssignment).join(Task).where(*filters)) or 0
+    )
+    items = list(
+        db.scalars(
+            select(TaskAssignment)
+            .join(Task)
+            .where(*filters)
+            .order_by(TaskAssignment.assigned_at.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    )
+    return page_result(items, page, page_size, total)
+
+
+@router.post("/assignments/{assignment_id}/cancel", response_model=AssignmentResponse)
+def cancel_assignment(
+    assignment_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> TaskAssignment:
+    assignment = db.get(TaskAssignment, assignment_id)
+    task = db.get(Task, assignment.task_id) if assignment else None
+    if assignment is None or task is None:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    manager_membership(db, task.organization_id, admin.id)
+    if assignment.status not in ACTIVE_ASSIGNMENT_STATUSES:
+        raise HTTPException(status_code=409, detail="Assignment is not active")
+    assignment.status = AssignmentStatus.CANCELLED
+    db.flush()
+    recalculate_task_status(db, task.id)
+    audit(db, request, admin.id, "task_assignment_cancelled", {"assignment_id": str(assignment.id)})
+    db.commit()
+    db.refresh(assignment)
+    return assignment
+
+
+@router.post("/assignments/{assignment_id}/reassign", response_model=AssignmentResponse)
+def reassign_task(
+    assignment_id: uuid.UUID,
+    payload: AssignmentCreate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> TaskAssignment:
+    previous = db.get(TaskAssignment, assignment_id)
+    task = db.get(Task, previous.task_id) if previous else None
+    if previous is None or task is None:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    manager_membership(db, task.organization_id, admin.id)
+    if previous.status not in ACTIVE_ASSIGNMENT_STATUSES:
+        raise HTTPException(status_code=409, detail="Assignment is not active")
+    previous.status = AssignmentStatus.CANCELLED
+    assignment = make_assignment(db, task, payload, admin.id)
+    db.add(assignment)
+    try:
+        db.flush()
+        audit(
+            db,
+            request,
+            admin.id,
+            "task_reassigned",
+            {"previous_assignment_id": str(previous.id), "assignment_id": str(assignment.id)},
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Active assignment already exists") from None
+    db.refresh(assignment)
+    return assignment

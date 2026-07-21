@@ -1,0 +1,75 @@
+# Project and assignment foundation
+
+## Organization boundary and permissions
+
+An organization is RubricFlow's tenant boundary. Every project, rubric, and task carries an organization relationship, directly or through its project. API handlers resolve the authenticated user's active organization membership before returning or mutating a resource. Cross-organization identifiers return `404` so they do not disclose whether another tenant's resource exists.
+
+System roles and organization membership roles are deliberately separate:
+
+- A system `admin` may create an organization and becomes its `owner`.
+- Active organization `owner` and `admin` members may manage that organization's members, projects, rubrics, batches, tasks, and assignments.
+- Only an active organization `owner` may add or remove another owner, and the API will not deactivate the final active owner membership.
+- An organization `annotator` must also have the system `annotator` role and may only list their own assignments or retrieve a task through their own assignment.
+- Removing an Annotator deactivates the membership, cancels their active assignments in the organization, recalculates the affected task statuses, and preserves the history and audit trail.
+
+The frontend route guard improves navigation, but the backend membership check is authoritative.
+
+## Project lifecycle
+
+New projects begin in `draft`. Supported transitions are:
+
+- `draft` → `active` or `archived`
+- `active` → `paused`, `completed`, or `archived`
+- `paused` → `active`, `completed`, or `archived`
+- `completed` → `archived`
+- `archived` is terminal
+
+Sending the current status is idempotent. Unsupported reversals return `409`.
+
+## Rubric structure
+
+A project may have multiple uniquely numbered rubric versions. Each rubric contains ordered criteria. Criterion positions are unique within a rubric and reorder requests must contain each current criterion exactly once. Supported criterion shapes are numeric score, single select, multi-select, boolean, text, and rejection reason. Score ranges are constrained and option lists are validated as unique non-empty strings.
+
+## Task data model
+
+Task batches optionally group task inventory. Each task has a project-unique external ID, controlled status, non-negative priority, task type, JSON source payload, and JSON metadata. The API requires the JSON fields to be objects. Uploaded media binaries are never stored in PostgreSQL; a later phase can place object-store references in validated payload metadata.
+
+Composite database constraints guarantee that a rubric or task's `organization_id` matches its referenced project and that a non-null task `batch_id` belongs to the same project as the task. These invariants apply to API operations, migrations, and direct database writes.
+
+Individual and bulk creation use the same validation rules. Bulk requests are capped at 1,000 records and are committed atomically.
+
+## Assignment lifecycle
+
+Assignments support `assigned`, `in_progress`, `submitted`, `returned`, `approved`, `cancelled`, and `expired`. Phase Three exposes assignment, cancellation/reassignment, queue retrieval, and the transition from `assigned` or `returned` to `in_progress`. A partial unique database index prevents the same Annotator from holding duplicate active (`assigned`, `in_progress`, or `returned`) assignments for one task.
+
+Before queue, detail, or start operations, the API compares active assignment expiration timestamps in UTC. Overdue assignments transition to `expired`, cannot be started, produce an audit event, and return their task to `pending` when no other active assignment remains.
+
+Final submission and downstream review transitions are not exposed yet.
+
+## Pagination and filtering
+
+Paginated endpoints return:
+
+```json
+{
+  "items": [],
+  "page": 1,
+  "page_size": 25,
+  "total": 0,
+  "pages": 0
+}
+```
+
+Page size is limited to 100. Project task filters include status, batch ID, active assigned Annotator ID, exact priority, and partial external ID. Project assignment filters include status and Annotator ID. The Annotator queue can filter by assignment status and project ID.
+
+## Audit coverage
+
+Audit events record organization creation, member changes, project creation and lifecycle changes, rubric and criterion changes, batch/task creation, assignment, cancellation/reassignment, and assignment start. Event details contain identifiers and counts, never credentials, tokens, or raw secrets.
+
+## Intentionally out of scope
+
+- media upload and object storage
+- annotation submissions and the full evaluation form
+- review and rejection workflows
+- dataset export
+- analytics
