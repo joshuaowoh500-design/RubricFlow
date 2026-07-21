@@ -2,7 +2,7 @@
 
 Enterprise AI evaluation, annotation, review, and dataset management platform for training and validating large language models.
 
-This repository currently contains only the initial monorepo foundation; authentication, annotation, review, and dataset workflows are intentionally out of scope.
+The repository includes the monorepo foundation plus Phase Two authentication and Admin/Annotator role isolation. Annotation, review, and dataset workflows remain intentionally out of scope.
 
 ## Repository layout
 
@@ -32,6 +32,14 @@ tests                  Cross-application test placeholders
 3. Open the web app at <http://localhost:3000>.
 4. Check the API at <http://localhost:8000/health>.
 
+Create the initial Admin after the services are healthy:
+
+```bash
+docker compose exec api python -m rubricflow_api.bootstrap_admin
+```
+
+Set unique `ADMIN_BOOTSTRAP_*` values in `.env` first. The command is idempotent and will not create a duplicate Admin.
+
 The values in `.env.example` are development-only defaults and are not production secrets.
 
 ## Run locally without Docker
@@ -60,13 +68,26 @@ cd apps/api
 alembic upgrade head
 ```
 
+Then bootstrap the initial Admin:
+
+```bash
+python -m rubricflow_api.bootstrap_admin
+```
+
+Open <http://localhost:3000/login>. Public registration is disabled; Admins create Annotator accounts through `POST /admin/annotators`.
+
 ## Tests and checks
 
 ```bash
 pnpm test
 pnpm typecheck
 pnpm lint
+ruff check apps/api
 pytest apps/api/tests
 ```
 
 CI runs frontend tests and type checking, backend tests, and Docker Compose configuration validation.
+
+## Authentication and production security
+
+Authentication uses short-lived signed access tokens and rotating opaque refresh tokens. Both are sent in HttpOnly cookies by the browser client; refresh tokens are stored in PostgreSQL only as SHA-256 hashes. See [Authentication architecture](docs/authentication.md) for roles, token lifecycle, bootstrap details, environment variables, and production requirements.
