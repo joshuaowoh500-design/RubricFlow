@@ -2,7 +2,7 @@
 
 Enterprise AI evaluation, annotation, review, and dataset management platform for training and validating large language models.
 
-The repository includes the monorepo foundation plus Phase Two authentication and Admin/Annotator role isolation. Annotation, review, and dataset workflows remain intentionally out of scope.
+The repository includes the monorepo foundation, secure authentication, and the Phase Three organization/project/rubric/task/assignment foundation. The full annotation, review, and dataset workflows remain intentionally out of scope.
 
 ## Repository layout
 
@@ -76,6 +76,8 @@ python -m rubricflow_api.bootstrap_admin
 
 Open <http://localhost:3000/login>. Public registration is disabled; Admins create Annotator accounts through `POST /admin/annotators`.
 
+After signing in, an Admin can create an organization at <http://localhost:3000/admin/organizations>, create its first project, define an ordered rubric, add task inventory, and assign tasks to active Annotator members. Annotators see only their own queue at <http://localhost:3000/annotator>.
+
 ## Tests and checks
 
 ```bash
@@ -83,11 +85,23 @@ pnpm test
 pnpm typecheck
 pnpm lint
 ruff check apps/api
+ruff format --check apps/api
 pytest apps/api/tests
 ```
 
-CI runs frontend tests and type checking, backend tests, and Docker Compose configuration validation.
+To exercise migration reversal against PostgreSQL, run:
+
+```bash
+cd apps/api
+alembic upgrade head
+alembic downgrade 20260721_0001
+alembic upgrade head
+```
+
+CI runs all frontend checks, backend lint and tests, real PostgreSQL migration downgrade/upgrade, Docker Compose startup, and API smoke flows for organizations, projects, rubrics, tasks, and assignments.
 
 ## Authentication and production security
 
 Authentication uses short-lived signed access tokens and rotating opaque refresh tokens. Both are sent in HttpOnly cookies by the browser client; refresh tokens are stored in PostgreSQL only as SHA-256 hashes. See [Authentication architecture](docs/authentication.md) for roles, token lifecycle, bootstrap details, environment variables, and production requirements.
+
+See [Project and assignment foundation](docs/project-foundation.md) for organization boundaries, lifecycle rules, data structures, API pagination, and deliberately deferred capabilities.

@@ -44,6 +44,10 @@ async function request<T>(path: string, init?: RequestInit, retry = true): Promi
   return response.json() as Promise<T>;
 }
 
+export function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  return request<T>(path, init);
+}
+
 export function login(email: string, password: string): Promise<AuthResponse> {
   return request<AuthResponse>(
     "/auth/login",

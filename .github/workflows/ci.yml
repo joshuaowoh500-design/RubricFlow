@@ -29,6 +29,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -e 'apps/api[dev]'
+      - run: ruff format --check apps/api
       - run: ruff check apps/api
       - run: pytest apps/api/tests
 
@@ -56,6 +57,43 @@ jobs:
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --cookie-jar /tmp/rubricflow-cookies --request POST \
             http://localhost:8000/auth/refresh > /dev/null
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --header 'Content-Type: application/json' \
+            --data '{"name":"CI Organization","slug":"ci-organization"}' \
+            http://localhost:8000/admin/organizations > /tmp/organization.json
+          organization_id="$(jq --raw-output .id /tmp/organization.json)"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --header 'Content-Type: application/json' \
+            --data '{"name":"CI Project","slug":"ci-project","project_type":"text_evaluation"}' \
+            "http://localhost:8000/admin/organizations/${organization_id}/projects" > /tmp/project.json
+          project_id="$(jq --raw-output .id /tmp/project.json)"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --header 'Content-Type: application/json' \
+            --data '{"name":"CI Rubric","version":1}' \
+            "http://localhost:8000/admin/projects/${project_id}/rubrics" > /tmp/rubric.json
+          rubric_id="$(jq --raw-output .id /tmp/rubric.json)"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --header 'Content-Type: application/json' \
+            --data '{"name":"Accuracy","display_order":0,"criterion_type":"numeric_score","minimum_score":1,"maximum_score":5}' \
+            "http://localhost:8000/admin/projects/${project_id}/rubrics/${rubric_id}/criteria" > /dev/null
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --header 'Content-Type: application/json' \
+            --data '{"external_id":"ci-task-1","task_type":"text","source_payload":{"prompt":"Evaluate"},"metadata":{},"priority":1}' \
+            "http://localhost:8000/admin/projects/${project_id}/tasks" > /tmp/task.json
+          task_id="$(jq --raw-output .id /tmp/task.json)"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --header 'Content-Type: application/json' \
+            --data '{"email":"ci-annotator@example.com","username":"ci-annotator","password":"CIAnnotatorPassword1!"}' \
+            http://localhost:8000/admin/annotators > /tmp/annotator.json
+          annotator_id="$(jq --raw-output .id /tmp/annotator.json)"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --header 'Content-Type: application/json' \
+            --data "{\"user_id\":\"${annotator_id}\",\"membership_role\":\"annotator\"}" \
+            "http://localhost:8000/admin/organizations/${organization_id}/members" > /dev/null
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --header 'Content-Type: application/json' \
+            --data "{\"annotator_id\":\"${annotator_id}\"}" \
+            "http://localhost:8000/admin/tasks/${task_id}/assignments" > /dev/null
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --cookie-jar /tmp/rubricflow-cookies --request POST \
             http://localhost:8000/auth/logout > /dev/null
