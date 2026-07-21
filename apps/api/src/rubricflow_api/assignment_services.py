@@ -29,8 +29,14 @@ def as_utc(value: datetime) -> datetime:
 
 
 def recalculate_task_status(db: Session, task_id: uuid.UUID) -> None:
+    """Derive a task lifecycle state from all of its assignments and evaluations.
+
+    Active work always wins. A task is complete only after every assignment is
+    terminal and at least one evaluation has reached a submitted or rejected
+    outcome. Explicitly cancelled tasks are never reopened by assignment churn.
+    """
     task = db.get(Task, task_id)
-    if task is None:
+    if task is None or task.status is TaskStatus.CANCELLED:
         return
     active_statuses = set(
         db.scalars(
@@ -44,8 +50,25 @@ def recalculate_task_status(db: Session, task_id: uuid.UUID) -> None:
         task.status = TaskStatus.IN_PROGRESS
     elif active_statuses:
         task.status = TaskStatus.ASSIGNED
-    elif task.status in (TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS):
-        task.status = TaskStatus.PENDING
+    else:
+        # Imported here to keep the assignment/domain service usable while the
+        # evaluation models are registered during application startup.
+        from rubricflow_api.evaluation_models import EvaluationSession, EvaluationStatus
+
+        has_terminal_evaluation = (
+            db.scalar(
+                select(EvaluationSession.id)
+                .where(
+                    EvaluationSession.task_id == task_id,
+                    EvaluationSession.status.in_(
+                        (EvaluationStatus.SUBMITTED, EvaluationStatus.REJECTED)
+                    ),
+                )
+                .limit(1)
+            )
+            is not None
+        )
+        task.status = TaskStatus.COMPLETED if has_terminal_evaluation else TaskStatus.PENDING
 
 
 def expire_overdue_assignments(

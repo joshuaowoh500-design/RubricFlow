@@ -156,7 +156,7 @@ export type AssignmentQueueItem = Assignment & {
   priority: number;
 };
 
-export type EvaluationStatus = "draft" | "in_progress" | "submitted" | "rejected" | "locked";
+export type EvaluationStatus = "draft" | "in_progress" | "submitted" | "rejected";
 export type MediaType = "text" | "image" | "audio" | "video";
 export type MediaLayout =
   | "single"

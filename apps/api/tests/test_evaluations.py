@@ -1,9 +1,11 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from rubricflow_api.assignment_services import recalculate_task_status
 from rubricflow_api.domain_models import (
     AssignmentStatus,
     Rubric,
@@ -230,6 +232,69 @@ def complete_response_payload(workspace: dict, version: int) -> dict:
     }
 
 
+def create_assignment_for_task(
+    client: TestClient,
+    workspace: dict,
+    annotator_id: uuid.UUID,
+    *,
+    expires_at: datetime | None = None,
+) -> dict:
+    payload = {"annotator_id": str(annotator_id)}
+    if expires_at is not None:
+        payload["expires_at"] = expires_at.isoformat()
+    response = client.post(
+        f"/admin/tasks/{workspace['task']['id']}/assignments",
+        json=payload,
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def create_task_assignment(
+    client: TestClient,
+    workspace: dict,
+    *,
+    external_id: str,
+    priority: int,
+    annotator_id: uuid.UUID,
+    expires_at: datetime | None = None,
+) -> tuple[dict, dict]:
+    task_response = client.post(
+        f"/admin/projects/{workspace['project']['id']}/tasks",
+        json={
+            "external_id": external_id,
+            "task_type": "text",
+            "source_payload": {"text": external_id},
+            "priority": priority,
+        },
+    )
+    assert task_response.status_code == 201, task_response.text
+    task = task_response.json()
+    payload = {"annotator_id": str(annotator_id)}
+    if expires_at is not None:
+        payload["expires_at"] = expires_at.isoformat()
+    assignment_response = client.post(
+        f"/admin/tasks/{task['id']}/assignments",
+        json=payload,
+    )
+    assert assignment_response.status_code == 201, assignment_response.text
+    return task, assignment_response.json()
+
+
+def save_and_submit(client: TestClient, workspace: dict, evaluation: dict) -> dict:
+    saved = client.put(
+        f"/annotator/evaluations/{evaluation['id']}/responses",
+        json=complete_response_payload(workspace, evaluation["version"]),
+    )
+    assert saved.status_code == 200, saved.text
+    submitted = client.post(
+        f"/annotator/evaluations/{evaluation['id']}/submit",
+        json={"version": saved.json()["version"]},
+    )
+    assert submitted.status_code == 200, submitted.text
+    return submitted.json()
+
+
 def test_session_creation_resume_and_snapshot_preservation(
     client: TestClient, db: Session, create_user
 ) -> None:
@@ -322,6 +387,7 @@ def test_single_bulk_autosave_conflict_and_reset(
     assert reset.json()["version"] == 3
     assert reset.json()["responses"] == []
     assert db.scalar(select(func.count()).select_from(EvaluationResponse)) == 0
+    assert db.get(Task, uuid.UUID(workspace["task"]["id"])).status is TaskStatus.IN_PROGRESS
 
 
 def test_response_validation_uses_snapshot_configuration(client: TestClient, create_user) -> None:
@@ -481,6 +547,122 @@ def test_rejection_validation_bypass_and_locking(
     assert db.scalar(select(AuditLog).where(AuditLog.event_type == "evaluation_rejected"))
 
 
+def test_first_submission_keeps_task_active_until_second_annotator_finishes(
+    client: TestClient, db: Session, create_user
+) -> None:
+    workspace = setup_evaluation_workspace(client, create_user)
+    second_assignment = create_assignment_for_task(client, workspace, workspace["other"].id)
+
+    first_evaluation = start_evaluation(client, workspace)
+    save_and_submit(client, workspace, first_evaluation)
+    task_id = uuid.UUID(workspace["task"]["id"])
+    assert db.get(Task, task_id).status is TaskStatus.ASSIGNED
+
+    client.cookies.clear()
+    login(client, workspace["other"].email)
+    second_started = client.post(f"/annotator/assignments/{second_assignment['id']}/evaluation")
+    assert second_started.status_code == 200, second_started.text
+    assert db.get(Task, task_id).status is TaskStatus.IN_PROGRESS
+
+    save_and_submit(client, workspace, second_started.json())
+    assert db.get(Task, task_id).status is TaskStatus.COMPLETED
+
+
+def test_first_rejection_keeps_task_in_progress_while_another_assignment_is_active(
+    client: TestClient, db: Session, create_user
+) -> None:
+    workspace = setup_evaluation_workspace(client, create_user)
+    second_assignment = create_assignment_for_task(client, workspace, workspace["other"].id)
+
+    client.cookies.clear()
+    login(client, workspace["other"].email)
+    second_started = client.post(f"/annotator/assignments/{second_assignment['id']}/evaluation")
+    assert second_started.status_code == 200, second_started.text
+
+    first_evaluation = start_evaluation(client, workspace)
+    rejected = client.post(
+        f"/annotator/evaluations/{first_evaluation['id']}/reject",
+        json={"version": 0, "rejection_reason": "wrong_language"},
+    )
+    assert rejected.status_code == 200, rejected.text
+    task_id = uuid.UUID(workspace["task"]["id"])
+    assert db.get(Task, task_id).status is TaskStatus.IN_PROGRESS
+
+    client.cookies.clear()
+    login(client, workspace["other"].email)
+    second_rejected = client.post(
+        f"/annotator/evaluations/{second_started.json()['id']}/reject",
+        json={"version": 0, "rejection_reason": "wrong_language"},
+    )
+    assert second_rejected.status_code == 200, second_rejected.text
+    assert db.get(Task, task_id).status is TaskStatus.COMPLETED
+
+
+def test_mixed_terminal_assignments_complete_task_and_cancelled_task_is_preserved(
+    client: TestClient, db: Session, create_user
+) -> None:
+    workspace = setup_evaluation_workspace(client, create_user)
+    third = create_user(email="third-worker@example.com", username="third-worker")
+    fourth = create_user(email="fourth-worker@example.com", username="fourth-worker")
+    for user in (third, fourth):
+        response = client.post(
+            f"/admin/organizations/{workspace['organization']['id']}/members",
+            json={"user_id": str(user.id), "membership_role": "annotator"},
+        )
+        assert response.status_code == 201, response.text
+    second_assignment = create_assignment_for_task(client, workspace, workspace["other"].id)
+    cancelled_assignment = create_assignment_for_task(client, workspace, third.id)
+    _expired_assignment = create_assignment_for_task(
+        client,
+        workspace,
+        fourth.id,
+        expires_at=datetime.now(UTC) - timedelta(minutes=5),
+    )
+
+    first_evaluation = start_evaluation(client, workspace)
+    save_and_submit(client, workspace, first_evaluation)
+
+    client.cookies.clear()
+    login(client, workspace["other"].email)
+    second_evaluation = client.post(f"/annotator/assignments/{second_assignment['id']}/evaluation")
+    assert second_evaluation.status_code == 200, second_evaluation.text
+    second_rejected = client.post(
+        f"/annotator/evaluations/{second_evaluation.json()['id']}/reject",
+        json={"version": 0, "rejection_reason": "wrong_language"},
+    )
+    assert second_rejected.status_code == 200, second_rejected.text
+
+    client.cookies.clear()
+    login(client, workspace["admin"].email)
+    cancelled = client.post(f"/admin/assignments/{cancelled_assignment['id']}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+
+    client.cookies.clear()
+    login(client, fourth.email)
+    assert client.get("/annotator/assignments").status_code == 200
+
+    task_id = uuid.UUID(workspace["task"]["id"])
+    assignment_statuses = set(
+        db.scalars(select(TaskAssignment.status).where(TaskAssignment.task_id == task_id))
+    )
+    assert assignment_statuses == {
+        AssignmentStatus.SUBMITTED,
+        AssignmentStatus.CANCELLED,
+        AssignmentStatus.EXPIRED,
+    }
+    evaluation_statuses = set(
+        db.scalars(select(EvaluationSession.status).where(EvaluationSession.task_id == task_id))
+    )
+    assert evaluation_statuses == {EvaluationStatus.SUBMITTED, EvaluationStatus.REJECTED}
+    assert db.get(Task, task_id).status is TaskStatus.COMPLETED
+
+    task = db.get(Task, task_id)
+    task.status = TaskStatus.CANCELLED
+    db.flush()
+    recalculate_task_status(db, task_id)
+    assert task.status is TaskStatus.CANCELLED
+
+
 def test_annotator_ownership_and_cross_organization_admin_access(
     client: TestClient, create_user
 ) -> None:
@@ -565,7 +747,139 @@ def test_task_navigation_respects_owned_filtered_queue(client: TestClient, creat
     }
 
 
-def test_admin_read_only_evaluation_list_and_detail(client: TestClient, create_user) -> None:
+def test_navigation_expires_overdue_previous_and_next_before_positioning(
+    client: TestClient, db: Session, create_user
+) -> None:
+    workspace = setup_evaluation_workspace(client, create_user)
+    annotator_id = workspace["annotator"].id
+    _, high_active = create_task_assignment(
+        client,
+        workspace,
+        external_id="navigation-high-active",
+        priority=20,
+        annotator_id=annotator_id,
+    )
+    previous_task, expired_previous = create_task_assignment(
+        client,
+        workspace,
+        external_id="navigation-expired-previous",
+        priority=10,
+        annotator_id=annotator_id,
+        expires_at=datetime.now(UTC) - timedelta(minutes=10),
+    )
+    next_task, expired_next = create_task_assignment(
+        client,
+        workspace,
+        external_id="navigation-expired-next",
+        priority=1,
+        annotator_id=annotator_id,
+        expires_at=datetime.now(UTC) - timedelta(minutes=5),
+    )
+    _, low_active = create_task_assignment(
+        client,
+        workspace,
+        external_id="navigation-low-active",
+        priority=0,
+        annotator_id=annotator_id,
+    )
+
+    client.cookies.clear()
+    login(client, workspace["annotator"].email)
+    navigation = client.get(
+        f"/annotator/assignments/{workspace['assignment']['id']}/navigation",
+        params={"project_id": workspace["project"]["id"]},
+    )
+    assert navigation.status_code == 200, navigation.text
+    assert navigation.json() == {
+        "previous_assignment_id": high_active["id"],
+        "next_assignment_id": low_active["id"],
+        "current_position": 2,
+        "total_assignments": 3,
+    }
+    for assignment in (expired_previous, expired_next):
+        assert (
+            db.get(TaskAssignment, uuid.UUID(assignment["id"])).status is AssignmentStatus.EXPIRED
+        )
+    for task in (previous_task, next_task):
+        assert db.get(Task, uuid.UUID(task["id"])).status is TaskStatus.PENDING
+
+
+def test_navigation_defaults_exclude_cancelled_and_expired_but_filters_can_include_them(
+    client: TestClient, db: Session, create_user
+) -> None:
+    workspace = setup_evaluation_workspace(client, create_user)
+    annotator_id = workspace["annotator"].id
+    _, cancelled_assignment = create_task_assignment(
+        client,
+        workspace,
+        external_id="navigation-cancelled",
+        priority=10,
+        annotator_id=annotator_id,
+    )
+    _, expired_assignment = create_task_assignment(
+        client,
+        workspace,
+        external_id="navigation-expired",
+        priority=1,
+        annotator_id=annotator_id,
+        expires_at=datetime.now(UTC) - timedelta(minutes=5),
+    )
+    _, submitted_assignment = create_task_assignment(
+        client,
+        workspace,
+        external_id="navigation-submitted",
+        priority=0,
+        annotator_id=annotator_id,
+    )
+    cancelled = client.post(f"/admin/assignments/{cancelled_assignment['id']}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    stored_submitted = db.get(TaskAssignment, uuid.UUID(submitted_assignment["id"]))
+    stored_submitted.status = AssignmentStatus.SUBMITTED
+    db.commit()
+
+    client.cookies.clear()
+    login(client, workspace["annotator"].email)
+    default_navigation = client.get(
+        f"/annotator/assignments/{workspace['assignment']['id']}/navigation",
+        params={"project_id": workspace["project"]["id"]},
+    )
+    assert default_navigation.status_code == 200, default_navigation.text
+    assert default_navigation.json() == {
+        "previous_assignment_id": None,
+        "next_assignment_id": submitted_assignment["id"],
+        "current_position": 1,
+        "total_assignments": 2,
+    }
+
+    assigned_only = client.get(
+        f"/annotator/assignments/{workspace['assignment']['id']}/navigation",
+        params={"project_id": workspace["project"]["id"], "status": "assigned"},
+    )
+    assert assigned_only.status_code == 200, assigned_only.text
+    assert assigned_only.json()["total_assignments"] == 1
+
+    for assignment, status_value in (
+        (cancelled_assignment, "cancelled"),
+        (expired_assignment, "expired"),
+    ):
+        explicitly_filtered = client.get(
+            f"/annotator/assignments/{assignment['id']}/navigation",
+            params={"project_id": workspace["project"]["id"], "status": status_value},
+        )
+        assert explicitly_filtered.status_code == 200, explicitly_filtered.text
+        assert explicitly_filtered.json()["current_position"] == 1
+        assert explicitly_filtered.json()["total_assignments"] == 1
+
+    mismatched_filter = client.get(
+        f"/annotator/assignments/{workspace['assignment']['id']}/navigation",
+        params={"project_id": workspace["project"]["id"], "status": "submitted"},
+    )
+    assert mismatched_filter.status_code == 404
+
+
+def test_admin_read_only_evaluation_list_and_detail(
+    client: TestClient, db: Session, create_user
+) -> None:
     workspace = setup_evaluation_workspace(client, create_user)
     evaluation = start_evaluation(client, workspace)
     saved = client.put(
@@ -580,6 +894,15 @@ def test_admin_read_only_evaluation_list_and_detail(client: TestClient, create_u
         ).status_code
         == 200
     )
+    db.add(
+        AuditLog(
+            user_id=workspace["annotator"].id,
+            event_type="evaluation_unrelated",
+            success=True,
+            details={"evaluation_id": str(uuid.uuid4())},
+        )
+    )
+    db.commit()
 
     client.cookies.clear()
     login(client, workspace["admin"].email)
@@ -597,14 +920,54 @@ def test_admin_read_only_evaluation_list_and_detail(client: TestClient, create_u
     assert any(
         event["event_type"] == "evaluation_submitted" for event in detail.json()["audit_events"]
     )
+    assert all(
+        event["event_type"] != "evaluation_unrelated" for event in detail.json()["audit_events"]
+    )
 
 
-def test_malformed_media_payload_is_rejected(client: TestClient, create_user) -> None:
+def test_non_https_media_payloads_are_rejected(client: TestClient, create_user) -> None:
     workspace = setup_evaluation_workspace(client, create_user)
-    invalid = client.post(
+    for index, media_url in enumerate(
+        (
+            "javascript:alert(1)",
+            "http://media.example.test/video.mp4",
+            "s3://private-bucket/video.mp4",
+            "gs://private-bucket/video.mp4",
+            "storage://project/object-id",
+        )
+    ):
+        invalid = client.post(
+            f"/admin/projects/{workspace['project']['id']}/tasks",
+            json={
+                "external_id": f"invalid-media-{index}",
+                "task_type": "video",
+                "source_payload": {
+                    "media": {
+                        "layout": "single",
+                        "items": [
+                            {
+                                "id": "video",
+                                "label": "Invalid video",
+                                "media_type": "video",
+                                "url": media_url,
+                            }
+                        ],
+                    }
+                },
+            },
+        )
+        assert invalid.status_code == 422
+        assert "Media URL must use HTTPS" in invalid.text
+
+
+def test_https_media_payload_is_accepted_without_embedded_credentials(
+    client: TestClient, create_user
+) -> None:
+    workspace = setup_evaluation_workspace(client, create_user)
+    accepted = client.post(
         f"/admin/projects/{workspace['project']['id']}/tasks",
         json={
-            "external_id": "invalid-media",
+            "external_id": "https-media",
             "task_type": "video",
             "source_payload": {
                 "media": {
@@ -612,17 +975,48 @@ def test_malformed_media_payload_is_rejected(client: TestClient, create_user) ->
                     "items": [
                         {
                             "id": "video",
-                            "label": "Invalid video",
+                            "label": "Renderable video",
                             "media_type": "video",
-                            "url": "javascript:alert(1)",
+                            "url": "https://media.example.test/video.mp4",
                         }
                     ],
                 }
             },
         },
     )
-    assert invalid.status_code == 422
-    assert "Unsupported media URL" in invalid.text
+    assert accepted.status_code == 201, accepted.text
+
+    credentials = client.post(
+        f"/admin/projects/{workspace['project']['id']}/tasks",
+        json={
+            "external_id": "credential-media",
+            "task_type": "image",
+            "source_payload": {
+                "media": {
+                    "layout": "single",
+                    "items": [
+                        {
+                            "id": "image",
+                            "label": "Credential URL",
+                            "media_type": "image",
+                            "url": "https://user:password@media.example.test/image.png",
+                        }
+                    ],
+                }
+            },
+        },
+    )
+    assert credentials.status_code == 422
+    assert "must not include credentials" in credentials.text
+
+
+def test_evaluation_lifecycle_uses_terminal_outcomes_instead_of_locked_state() -> None:
+    assert [status.value for status in EvaluationStatus] == [
+        "draft",
+        "in_progress",
+        "submitted",
+        "rejected",
+    ]
 
 
 def test_evaluation_database_context_constraints(

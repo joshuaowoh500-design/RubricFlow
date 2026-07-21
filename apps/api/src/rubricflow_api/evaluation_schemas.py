@@ -58,10 +58,12 @@ class MediaItem(StrictModel):
         if value is None:
             return None
         parsed = urlparse(value)
-        if parsed.scheme not in {"http", "https", "s3", "gs", "storage"}:
-            raise ValueError("Unsupported media URL or storage-reference scheme")
-        if parsed.scheme in {"http", "https"} and not parsed.netloc:
+        if parsed.scheme != "https":
+            raise ValueError("Media URL must use HTTPS")
+        if not parsed.netloc:
             raise ValueError("Media URL must include a host")
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("Media URL must not include credentials")
         return value
 
     @model_validator(mode="after")

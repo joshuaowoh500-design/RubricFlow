@@ -32,7 +32,7 @@ A project may have multiple uniquely numbered rubric versions. Each rubric conta
 
 ## Task data model
 
-Task batches optionally group task inventory. Each task has a project-unique external ID, controlled status, non-negative priority, task type, JSON source payload, and JSON metadata. The API requires the JSON fields to be objects. Uploaded media binaries are never stored in PostgreSQL; a later phase can place object-store references in validated payload metadata.
+Task batches optionally group task inventory. Each task has a project-unique external ID, controlled status, non-negative priority, task type, JSON source payload, and JSON metadata. The API requires the JSON fields to be objects. Uploaded media binaries are never stored in PostgreSQL. Phase Four accepts browser-loadable HTTPS media URLs; direct object-store references remain deferred until a signed-URL resolver exists.
 
 Composite database constraints guarantee that a rubric or task's `organization_id` matches its referenced project and that a non-null task `batch_id` belongs to the same project as the task. These invariants apply to API operations, migrations, and direct database writes.
 
@@ -42,7 +42,7 @@ Individual and bulk creation use the same validation rules. Bulk requests are ca
 
 Assignments support `assigned`, `in_progress`, `submitted`, `returned`, `approved`, `cancelled`, and `expired`. Phase Three exposes assignment, cancellation/reassignment, queue retrieval, and the transition from `assigned` or `returned` to `in_progress`. A partial unique database index prevents the same Annotator from holding duplicate active (`assigned`, `in_progress`, or `returned`) assignments for one task.
 
-Before queue, detail, or start operations, the API compares active assignment expiration timestamps in UTC. Overdue assignments transition to `expired`, cannot be started, produce an audit event, and return their task to `pending` when no other active assignment remains.
+Before queue, detail, start, or navigation operations, the API compares active assignment expiration timestamps in UTC. Navigation expires all overdue active assignments for the Annotator before calculating Previous and Next. Overdue assignments transition to `expired`, cannot be started, produce an audit event, and return their task to `pending` when no other active assignment or terminal evaluation remains.
 
 Phase Four evaluation submission moves the assignment to `submitted`. The evaluation status distinguishes normal `submitted` outcomes from `rejected` outcomes while preserving a single terminal assignment lifecycle state. Downstream reviewer transitions are not exposed yet.
 

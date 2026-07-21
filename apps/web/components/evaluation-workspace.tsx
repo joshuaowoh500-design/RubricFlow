@@ -249,7 +249,7 @@ export function EvaluationWorkspace({
         !event.metaKey &&
         !event.ctrlKey &&
         event.key.toLowerCase() === "r" &&
-        !["submitted", "rejected", "locked"].includes(evaluationRef.current.status) &&
+        !["submitted", "rejected"].includes(evaluationRef.current.status) &&
         evaluationRef.current.rubric.instructions.rejection_reasons.length
       ) {
         event.preventDefault();
@@ -315,7 +315,7 @@ export function EvaluationWorkspace({
     }
   }
 
-  const terminal = ["submitted", "rejected", "locked"].includes(evaluation.status);
+  const terminal = ["submitted", "rejected"].includes(evaluation.status);
   const saveLabel =
     saveStatus === "saving"
       ? "Saving…"

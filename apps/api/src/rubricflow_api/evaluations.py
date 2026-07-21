@@ -47,6 +47,13 @@ from rubricflow_api.workspaces import managed_project, manager_membership
 
 annotator_router = APIRouter(prefix="/annotator", tags=["evaluations"])
 admin_router = APIRouter(prefix="/admin", tags=["admin evaluations"])
+DEFAULT_NAVIGABLE_ASSIGNMENT_STATUSES = (
+    AssignmentStatus.ASSIGNED,
+    AssignmentStatus.IN_PROGRESS,
+    AssignmentStatus.RETURNED,
+    AssignmentStatus.SUBMITTED,
+    AssignmentStatus.APPROVED,
+)
 
 
 def client_ip(request: Request) -> str | None:
@@ -249,10 +256,9 @@ def assignment_navigation(
     expire_overdue_assignments(
         db,
         annotator_id=user.id,
-        assignment_id=assignment_id,
         ip_address=client_ip(request),
     )
-    assignment, task, _ = owned_assignment(db, assignment_id, user.id)
+    assignment, _, _ = owned_assignment(db, assignment_id, user.id)
     filters: list[Any] = [
         TaskAssignment.annotator_id == user.id,
         OrganizationMembership.user_id == user.id,
@@ -263,6 +269,8 @@ def assignment_navigation(
         filters.append(Task.project_id == project_id)
     if assignment_status is not None:
         filters.append(TaskAssignment.status == assignment_status)
+    else:
+        filters.append(TaskAssignment.status.in_(DEFAULT_NAVIGABLE_ASSIGNMENT_STATUSES))
     rows = (
         db.execute(
             select(TaskAssignment.id)
@@ -386,8 +394,11 @@ def admin_evaluation_detail(
         db.scalars(
             select(AuditLog)
             .where(
-                AuditLog.event_type.like("evaluation_%")
-                | (AuditLog.event_type == "response_changed")
+                (
+                    AuditLog.event_type.like("evaluation_%")
+                    | (AuditLog.event_type == "response_changed")
+                ),
+                AuditLog.details["evaluation_id"].as_string() == str(evaluation.id),
             )
             .order_by(AuditLog.created_at)
         )
@@ -399,7 +410,6 @@ def admin_evaluation_detail(
             "user_id": row.user_id,
         }
         for row in audit_rows
-        if row.details and row.details.get("evaluation_id") == str(evaluation.id)
     ]
     detail = evaluation_read(db, evaluation)
     return AdminEvaluationDetail(**detail.model_dump(), audit_events=audit_events)

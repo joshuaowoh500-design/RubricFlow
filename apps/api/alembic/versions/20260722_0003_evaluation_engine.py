@@ -22,7 +22,6 @@ evaluation_status = postgresql.ENUM(
     "in_progress",
     "submitted",
     "rejected",
-    "locked",
     name="evaluation_status",
     create_type=False,
 )
@@ -83,6 +82,11 @@ def upgrade() -> None:
     op.create_unique_constraint("uq_task_context", "tasks", ["id", "project_id", "organization_id"])
     op.create_unique_constraint(
         "uq_assignment_context", "task_assignments", ["id", "task_id", "annotator_id"]
+    )
+    op.create_index(
+        "ix_audit_logs_evaluation_id",
+        "audit_logs",
+        [sa.text("(details ->> 'evaluation_id')")],
     )
 
     op.create_table(
@@ -219,6 +223,7 @@ def downgrade() -> None:
     op.drop_table("evaluation_rejections")
     op.drop_table("evaluation_responses")
     op.drop_table("evaluation_sessions")
+    op.drop_index("ix_audit_logs_evaluation_id", table_name="audit_logs")
     op.drop_constraint("uq_assignment_context", "task_assignments", type_="unique")
     op.drop_constraint("uq_task_context", "tasks", type_="unique")
     op.drop_constraint("uq_rubric_context", "rubrics", type_="unique")

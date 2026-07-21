@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DynamicRubricForm, emptyResponse } from "./dynamic-rubric-form";
 import { EvaluationWorkspace, ReadOnlyEvaluationDetail } from "./evaluation-workspace";
 import { InstructionPanel } from "./instruction-panel";
+import { MediaViewer } from "./media-viewer";
 import { TaskNavigation } from "./task-navigation";
 
 const baseConfiguration = {
@@ -218,6 +219,63 @@ describe("Phase Four evaluation workspace", () => {
     expect(screen.getByLabelText("Task media")).toBeInTheDocument();
     expect(screen.getByText("Original content")).toBeInTheDocument();
     expect(screen.getByText("Candidate content")).toBeInTheDocument();
+  });
+
+  it("renders validated HTTPS image, audio, and video URLs as browser sources", () => {
+    render(
+      <MediaViewer
+        media={{
+          layout: "stacked",
+          items: [
+            {
+              id: "image",
+              label: "Candidate frame",
+              media_type: "image",
+              url: "https://media.example.test/frame.png",
+              text: null,
+              language: null,
+              role: "candidate",
+              alt_text: "Candidate frame preview",
+              copy_allowed: false,
+            },
+            {
+              id: "audio",
+              label: "Candidate audio",
+              media_type: "audio",
+              url: "https://media.example.test/audio.mp3",
+              text: null,
+              language: "en",
+              role: "candidate",
+              alt_text: null,
+              copy_allowed: false,
+            },
+            {
+              id: "video",
+              label: "Candidate video",
+              media_type: "video",
+              url: "https://media.example.test/video.mp4",
+              text: null,
+              language: "en",
+              role: "candidate",
+              alt_text: null,
+              copy_allowed: false,
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByRole("img", { name: "Candidate frame preview" })).toHaveAttribute(
+      "src",
+      "https://media.example.test/frame.png",
+    );
+    expect(screen.getByLabelText("Candidate audio")).toHaveAttribute(
+      "src",
+      "https://media.example.test/audio.mp3",
+    );
+    expect(screen.getByLabelText("Candidate video")).toHaveAttribute(
+      "src",
+      "https://media.example.test/video.mp4",
+    );
   });
 
   it("renders numeric, single-select, multi-select, boolean, and text criteria dynamically", () => {

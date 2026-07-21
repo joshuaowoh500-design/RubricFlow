@@ -6,7 +6,9 @@ Opening an owned assignment calls `POST /annotator/assignments/{assignment_id}/e
 
 The new session stores schema-versioned snapshots of the task payload and metadata, normalized media configuration, rubric identity and version, instructions, rejection reasons, and every ordered criterion. Evaluation reads and validation use these snapshots rather than mutable live rubric rows. Later rubric or task edits therefore cannot reinterpret work already in progress.
 
-Session states are `draft`, `in_progress`, `submitted`, `rejected`, and a reserved `locked` state. Autosave and reset accept only draft or in-progress sessions. Submission and rejection are terminal and make all Annotator mutation endpoints return a conflict. Phase Five can extend this lifecycle with an explicit return or reopen transition without replacing historical snapshots.
+Session states are `draft`, `in_progress`, `submitted`, and `rejected`. Autosave and reset accept only draft or in-progress sessions. Submitted and rejected are the two locked terminal states and make all Annotator mutation endpoints return a conflict. There is no separate `locked` lifecycle value because it would duplicate those terminal states. Phase Five can extend this lifecycle with an explicit return or reopen transition without replacing historical snapshots.
+
+Task status is recalculated from every assignment after assignment lifecycle changes. An in-progress assignment makes the task `in_progress`; otherwise an assigned or returned assignment makes it `assigned`. With no active assignments, the task is `completed` only when at least one evaluation is submitted or rejected, and otherwise returns to `pending`. An explicitly cancelled task is never reopened or completed by this recalculation.
 
 ## Response storage and validation
 
@@ -22,7 +24,7 @@ The browser separates the server snapshot, current local values, dirty criterion
 
 Every mutation includes the last observed session version. The API conditionally increments `lock_version` only when both the version and editable status match. Stale tabs receive `409` and cannot overwrite newer data. Temporary server failures receive one bounded retry; a conflict requires refresh. Task content and answers are not placed in persistent browser storage. Only the non-sensitive instruction-collapse preference is stored locally.
 
-Audit events cover evaluation start, autosave, individual response changes, failed submission validation, submission, and rejection. Reopen is reserved as a future event.
+Audit events cover evaluation start, autosave, individual response changes, failed submission validation, submission, and rejection. Admin detail lookup filters these rows by evaluation ID in SQL, supported by a PostgreSQL JSON-expression index. Reopen is reserved as a future event.
 
 ## Normalized media payload
 
@@ -44,7 +46,7 @@ Tasks may include a validated `source_payload.media` object:
       "id": "candidate",
       "label": "Candidate video",
       "media_type": "video",
-      "url": "storage://project/object-id",
+      "url": "https://media.example.invalid/candidate.mp4",
       "language": "en",
       "role": "candidate"
     }
@@ -52,7 +54,7 @@ Tasks may include a validated `source_payload.media` object:
 }
 ```
 
-Supported layouts are `single`, `side_by_side`, `stacked`, `prompt_and_response`, and `preference_pair`. Supported item types are text, image, audio, and video. Text is stored inline with a bounded length. Binary media is never stored in PostgreSQL; image, audio, and video items contain validated HTTP(S) URLs or object-storage references. The storage-reference scheme leaves room for a future signed-URL exchange. Media errors are shown without logging private URLs, and media never autoplays.
+Supported layouts are `single`, `side_by_side`, `stacked`, `prompt_and_response`, and `preference_pair`. Supported item types are text, image, audio, and video. Text is stored inline with a bounded length. Binary media is never stored in PostgreSQL; image, audio, and video items must contain browser-loadable HTTPS URLs without embedded credentials. Direct `s3://`, `gs://`, `storage://`, and plain HTTP references are rejected until a backend signed-URL resolver exists. Media errors are shown without logging private URLs, and media never autoplays.
 
 Legacy task payloads without `media` are normalized into a single text item when the session starts.
 
@@ -76,6 +78,8 @@ Names, descriptions, required markers, helper text, ranges, options, and final-r
 The desktop workspace uses a low-distraction split screen: task media in an independently scrollable left panel and instructions plus one continuous vertical form on the right. Reject and Submit remain visible near the bottom. On narrow screens the panels become one column with media above the form and no horizontal scrolling.
 
 Instructions default to expanded and can be collapsed. Autosave state stays visible beside the task heading. A compact footer shows Previous, queue position, and Next; navigation warns when local changes are unsaved. Successful submission or rejection switches all controls to read-only and keeps navigation available.
+
+Before Previous and Next are calculated, every overdue active assignment for the current Annotator is expired. Default navigation contains assigned, in-progress, returned, submitted, and approved assignments, while cancelled and expired assignments are excluded. An explicit status filter replaces that default, and the current assignment must belong to the filtered result.
 
 All inputs have labels, errors are linked to fieldsets, focus moves to the first invalid field, dialogs have accessible names and Escape handling, and controls retain visible browser focus. Keyboard support includes numeric keys for a focused rating, normal Tab navigation, Control/Command+S to save, Control/Command+Enter to submit, and `R` to open rejection outside text fields.
 

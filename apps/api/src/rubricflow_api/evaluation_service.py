@@ -10,6 +10,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from rubricflow_api.assignment_services import recalculate_task_status
 from rubricflow_api.audit import record_audit_event
 from rubricflow_api.domain_models import (
     AssignmentStatus,
@@ -18,7 +19,6 @@ from rubricflow_api.domain_models import (
     RubricCriterion,
     Task,
     TaskAssignment,
-    TaskStatus,
 )
 from rubricflow_api.evaluation_models import (
     EvaluationRejection,
@@ -192,9 +192,9 @@ def create_or_resume_session(
     db.add(evaluation)
     assignment.status = AssignmentStatus.IN_PROGRESS
     assignment.started_at = assignment.started_at or now
-    task.status = TaskStatus.IN_PROGRESS
     try:
         db.flush()
+        recalculate_task_status(db, task.id)
         audit_evaluation(
             db,
             "evaluation_started",
@@ -556,7 +556,8 @@ def submit_evaluation(
     )
     assignment.status = AssignmentStatus.SUBMITTED
     assignment.submitted_at = now
-    task.status = TaskStatus.COMPLETED
+    db.flush()
+    recalculate_task_status(db, task.id)
     audit_evaluation(
         db,
         "evaluation_submitted",
@@ -622,7 +623,8 @@ def reject_evaluation(
     )
     assignment.status = AssignmentStatus.SUBMITTED
     assignment.submitted_at = now
-    task.status = TaskStatus.COMPLETED
+    db.flush()
+    recalculate_task_status(db, task.id)
     audit_evaluation(
         db,
         "evaluation_rejected",
@@ -656,6 +658,7 @@ def reset_evaluation(
     db.execute(
         delete(EvaluationResponse).where(EvaluationResponse.evaluation_session_id == evaluation.id)
     )
+    recalculate_task_status(db, evaluation.task_id)
     audit_evaluation(
         db,
         "evaluation_autosaved",

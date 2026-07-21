@@ -69,13 +69,24 @@ def test_phase_four_migration_upgrade_and_downgrade_paths(monkeypatch) -> None:
     dropped: list[str] = []
     added_columns: list[tuple[str, str]] = []
     dropped_columns: list[tuple[str, str]] = []
+    created_indexes: list[str] = []
+    dropped_indexes: list[str] = []
     monkeypatch.setattr(migration.op, "get_bind", lambda: object())
     monkeypatch.setattr(
         migration.op,
         "create_table",
         lambda name, *columns, **kwargs: created.append(name),
     )
-    monkeypatch.setattr(migration.op, "create_index", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        migration.op,
+        "create_index",
+        lambda name, *args, **kwargs: created_indexes.append(name),
+    )
+    monkeypatch.setattr(
+        migration.op,
+        "drop_index",
+        lambda name, *args, **kwargs: dropped_indexes.append(name),
+    )
     monkeypatch.setattr(migration.op, "alter_column", lambda *args, **kwargs: None)
     monkeypatch.setattr(migration.op, "create_unique_constraint", lambda *args, **kwargs: None)
     monkeypatch.setattr(migration.op, "drop_constraint", lambda *args, **kwargs: None)
@@ -111,3 +122,5 @@ def test_phase_four_migration_upgrade_and_downgrade_paths(monkeypatch) -> None:
         ("rubric_criteria", "configuration"),
         ("rubrics", "instructions"),
     ]
+    assert "ix_audit_logs_evaluation_id" in created_indexes
+    assert dropped_indexes == ["ix_audit_logs_evaluation_id"]

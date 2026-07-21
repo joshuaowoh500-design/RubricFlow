@@ -32,7 +32,6 @@ class EvaluationStatus(StrEnum):
     IN_PROGRESS = "in_progress"
     SUBMITTED = "submitted"
     REJECTED = "rejected"
-    LOCKED = "locked"
 
 
 class EvaluationSession(TimestampMixin, Base):

@@ -213,7 +213,6 @@ def make_assignment(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Active assignment already exists"
         )
-    task.status = TaskStatus.ASSIGNED
     return TaskAssignment(
         task_id=task.id,
         annotator_id=payload.annotator_id,
@@ -909,6 +908,7 @@ def create_assignment(
     db.add(assignment)
     try:
         db.flush()
+        recalculate_task_status(db, task.id)
         audit(db, request, admin.id, "task_assigned", {"assignment_id": str(assignment.id)})
         db.commit()
     except IntegrityError:
@@ -951,6 +951,8 @@ def bulk_create_assignments(
         assignments.append(assignment)
     try:
         db.flush()
+        for task_id in {assignment.task_id for assignment in assignments}:
+            recalculate_task_status(db, task_id)
         audit(
             db,
             request,
@@ -1042,6 +1044,7 @@ def reassign_task(
     db.add(assignment)
     try:
         db.flush()
+        recalculate_task_status(db, task.id)
         audit(
             db,
             request,
