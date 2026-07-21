@@ -1,0 +1,14 @@
+{
+  "name": "@rubricflow/types",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "devDependencies": {
+    "@rubricflow/config": "workspace:*",
+    "typescript": "5.8.2"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

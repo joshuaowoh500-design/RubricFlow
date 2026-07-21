@@ -1,0 +1,7 @@
+{
+  "extends": "@rubricflow/config/base.json",
+  "compilerOptions": {
+    "module": "esnext"
+  },
+  "include": ["src"]
+}
