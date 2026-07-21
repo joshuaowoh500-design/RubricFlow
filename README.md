@@ -21,7 +21,7 @@ tests                  Cross-application test placeholders
 
 ## Prerequisites
 
-- Node.js 20 or newer and pnpm 10 or newer
+- Node.js 22.13 or newer and pnpm 11.9.0
 - Python 3.12 or newer
 - Docker with Docker Compose (recommended for the full stack)
 
@@ -65,6 +65,7 @@ alembic upgrade head
 ```bash
 pnpm test
 pnpm typecheck
+pnpm lint
 pytest apps/api/tests
 ```
 
