@@ -1,0 +1,14 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+**/.next
+**/.pnpm-store
+**/__pycache__
+**/.pytest_cache
+**/.venv
+**/coverage
+**/dist
+**/node_modules
+*.log

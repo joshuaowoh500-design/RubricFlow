@@ -16,12 +16,10 @@ COPY . .
 RUN pnpm --filter @rubricflow/web build
 
 FROM node:22-alpine AS runner
-WORKDIR /app
+WORKDIR /app/apps/web
 ENV NODE_ENV=production
-RUN corepack enable
-COPY --from=builder /app/package.json ./package.json
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/apps/web ./apps/web
-COPY --from=builder /app/packages ./packages
+COPY --from=builder /app/node_modules /app/node_modules
+COPY --from=builder /app/apps/web /app/apps/web
+COPY --from=builder /app/packages /app/packages
 EXPOSE 3000
-CMD ["pnpm", "--filter", "@rubricflow/web", "start"]
+CMD ["node", "node_modules/next/dist/bin/next", "start"]
