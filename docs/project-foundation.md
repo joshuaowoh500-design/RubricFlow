@@ -8,8 +8,9 @@ System roles and organization membership roles are deliberately separate:
 
 - A system `admin` may create an organization and becomes its `owner`.
 - Active organization `owner` and `admin` members may manage that organization's members, projects, rubrics, batches, tasks, and assignments.
+- Only an active organization `owner` may add or remove another owner, and the API will not deactivate the final active owner membership.
 - An organization `annotator` must also have the system `annotator` role and may only list their own assignments or retrieve a task through their own assignment.
-- Removing a member deactivates the membership rather than deleting its history.
+- Removing an Annotator deactivates the membership, cancels their active assignments in the organization, recalculates the affected task statuses, and preserves the history and audit trail.
 
 The frontend route guard improves navigation, but the backend membership check is authoritative.
 
@@ -33,11 +34,15 @@ A project may have multiple uniquely numbered rubric versions. Each rubric conta
 
 Task batches optionally group task inventory. Each task has a project-unique external ID, controlled status, non-negative priority, task type, JSON source payload, and JSON metadata. The API requires the JSON fields to be objects. Uploaded media binaries are never stored in PostgreSQL; a later phase can place object-store references in validated payload metadata.
 
+Composite database constraints guarantee that a rubric or task's `organization_id` matches its referenced project and that a non-null task `batch_id` belongs to the same project as the task. These invariants apply to API operations, migrations, and direct database writes.
+
 Individual and bulk creation use the same validation rules. Bulk requests are capped at 1,000 records and are committed atomically.
 
 ## Assignment lifecycle
 
 Assignments support `assigned`, `in_progress`, `submitted`, `returned`, `approved`, `cancelled`, and `expired`. Phase Three exposes assignment, cancellation/reassignment, queue retrieval, and the transition from `assigned` or `returned` to `in_progress`. A partial unique database index prevents the same Annotator from holding duplicate active (`assigned`, `in_progress`, or `returned`) assignments for one task.
+
+Before queue, detail, or start operations, the API compares active assignment expiration timestamps in UTC. Overdue assignments transition to `expired`, cannot be started, produce an audit event, and return their task to `pending` when no other active assignment remains.
 
 Final submission and downstream review transitions are not exposed yet.
 

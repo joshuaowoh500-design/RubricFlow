@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -247,11 +247,29 @@ class AssignmentCreate(StrictRequest):
     annotator_id: uuid.UUID
     expires_at: datetime | None = None
 
+    @field_validator("expires_at")
+    @classmethod
+    def normalize_expiration(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("expires_at must include a timezone offset")
+        return value.astimezone(UTC)
+
 
 class BulkAssignmentItem(StrictRequest):
     task_id: uuid.UUID
     annotator_id: uuid.UUID
     expires_at: datetime | None = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def normalize_expiration(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("expires_at must include a timezone offset")
+        return value.astimezone(UTC)
 
 
 class BulkAssignmentCreate(StrictRequest):

@@ -1,10 +1,25 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from rubricflow_api.domain_models import TaskAssignment
+from rubricflow_api.domain_models import (
+    AssignmentStatus,
+    MembershipRole,
+    Organization,
+    OrganizationMembership,
+    Project,
+    ProjectType,
+    Rubric,
+    Task,
+    TaskAssignment,
+    TaskBatch,
+    TaskStatus,
+)
 from rubricflow_api.models import AuditLog, UserRole
 
 
@@ -220,6 +235,16 @@ def test_annotator_queue_is_owned_and_start_is_audited(
             "priority": 3,
         },
     ).json()
+    assert (
+        client.post(
+            f"/admin/tasks/{task['id']}/assignments",
+            json={
+                "annotator_id": str(annotator.id),
+                "expires_at": "2026-07-21T10:00:00",
+            },
+        ).status_code
+        == 422
+    )
     assignment = client.post(
         f"/admin/tasks/{task['id']}/assignments", json={"annotator_id": str(annotator.id)}
     ).json()
@@ -242,3 +267,245 @@ def test_annotator_queue_is_owned_and_start_is_audited(
     stored = db.get(TaskAssignment, uuid.UUID(assignment["id"]))
     assert stored is not None and stored.started_at is not None
     assert db.scalar(select(AuditLog).where(AuditLog.event_type == "task_assignment_started"))
+
+
+def test_database_rejects_cross_tenant_projects_and_batches(db: Session, create_user) -> None:
+    admin = create_user(email="admin@example.com", username="admin", role=UserRole.ADMIN)
+    first_org = Organization(name="First", slug="first-org", created_by_id=admin.id)
+    second_org = Organization(name="Second", slug="second-org", created_by_id=admin.id)
+    db.add_all([first_org, second_org])
+    db.flush()
+    first_project = Project(
+        organization_id=first_org.id,
+        name="First project",
+        slug="first-project",
+        project_type=ProjectType.TEXT_EVALUATION,
+        created_by_id=admin.id,
+    )
+    second_project = Project(
+        organization_id=second_org.id,
+        name="Second project",
+        slug="second-project",
+        project_type=ProjectType.TEXT_EVALUATION,
+        created_by_id=admin.id,
+    )
+    db.add_all([first_project, second_project])
+    db.flush()
+    second_batch = TaskBatch(
+        project_id=second_project.id, name="Second batch", created_by_id=admin.id
+    )
+    db.add(second_batch)
+    db.commit()
+
+    db.add(
+        Rubric(
+            organization_id=second_org.id,
+            project_id=first_project.id,
+            name="Invalid rubric",
+            version=1,
+            created_by_id=admin.id,
+        )
+    )
+    with pytest.raises(IntegrityError):
+        db.flush()
+    db.rollback()
+
+    db.add(
+        Task(
+            organization_id=second_org.id,
+            project_id=first_project.id,
+            external_id="invalid-tenant-task",
+            task_type="text",
+            source_payload={},
+            task_metadata={},
+            created_by_id=admin.id,
+        )
+    )
+    with pytest.raises(IntegrityError):
+        db.flush()
+    db.rollback()
+
+    db.add(
+        Task(
+            organization_id=first_org.id,
+            project_id=first_project.id,
+            batch_id=second_batch.id,
+            external_id="invalid-batch-task",
+            task_type="text",
+            source_payload={},
+            task_metadata={},
+            created_by_id=admin.id,
+        )
+    )
+    with pytest.raises(IntegrityError):
+        db.flush()
+    db.rollback()
+
+
+def test_overdue_assignment_expires_before_queue_detail_and_start(
+    client: TestClient, db: Session, create_user
+) -> None:
+    admin = create_user(email="admin@example.com", username="admin", role=UserRole.ADMIN)
+    annotator = create_user(email="expired-worker@example.com", username="expired-worker")
+    login(client, admin.email)
+    organization = create_org(client, "expiration-org")
+    project = create_project(client, organization["id"], "expiration-project")
+    assert (
+        client.post(
+            f"/admin/organizations/{organization['id']}/members",
+            json={"user_id": str(annotator.id), "membership_role": "annotator"},
+        ).status_code
+        == 201
+    )
+    task = client.post(
+        f"/admin/projects/{project['id']}/tasks",
+        json={
+            "external_id": "expires-001",
+            "task_type": "text",
+            "source_payload": {"prompt": "Expired"},
+        },
+    ).json()
+    assignment = client.post(
+        f"/admin/tasks/{task['id']}/assignments",
+        json={
+            "annotator_id": str(annotator.id),
+            "expires_at": (datetime.now(UTC) - timedelta(minutes=1)).isoformat(),
+        },
+    ).json()
+
+    client.cookies.clear()
+    login(client, annotator.email)
+    queue = client.get("/annotator/assignments")
+    assert queue.status_code == 200
+    assert queue.json()["items"][0]["status"] == "expired"
+    assert client.get("/annotator/assignments", params={"status": "assigned"}).json()["total"] == 0
+    detail = client.get(f"/annotator/assignments/{assignment['id']}/task")
+    assert detail.status_code == 200
+    assert detail.json()["assignment"]["status"] == "expired"
+    start = client.post(f"/annotator/assignments/{assignment['id']}/start")
+    assert start.status_code == 409
+    assert db.get(Task, uuid.UUID(task["id"])).status is TaskStatus.PENDING
+    assert db.scalar(select(AuditLog).where(AuditLog.event_type == "task_assignment_expired"))
+
+
+def test_removing_annotator_cancels_active_assignments_and_revokes_access(
+    client: TestClient, db: Session, create_user
+) -> None:
+    admin = create_user(email="admin@example.com", username="admin", role=UserRole.ADMIN)
+    annotator = create_user(email="removed-worker@example.com", username="removed-worker")
+    login(client, admin.email)
+    organization = create_org(client, "removal-org")
+    project = create_project(client, organization["id"], "removal-project")
+    assert (
+        client.post(
+            f"/admin/organizations/{organization['id']}/members",
+            json={"user_id": str(annotator.id), "membership_role": "annotator"},
+        ).status_code
+        == 201
+    )
+    task = client.post(
+        f"/admin/projects/{project['id']}/tasks",
+        json={
+            "external_id": "remove-001",
+            "task_type": "text",
+            "source_payload": {"prompt": "Remove"},
+        },
+    ).json()
+    assignment = client.post(
+        f"/admin/tasks/{task['id']}/assignments",
+        json={"annotator_id": str(annotator.id)},
+    ).json()
+
+    removed = client.delete(f"/admin/organizations/{organization['id']}/members/{annotator.id}")
+    assert removed.status_code == 204
+    stored_assignment = db.get(TaskAssignment, uuid.UUID(assignment["id"]))
+    assert stored_assignment.status is AssignmentStatus.CANCELLED
+    assert db.get(Task, uuid.UUID(task["id"])).status is TaskStatus.PENDING
+    assert (
+        db.scalar(
+            select(TaskAssignment.id).where(
+                TaskAssignment.annotator_id == annotator.id,
+                TaskAssignment.status.in_(
+                    (
+                        AssignmentStatus.ASSIGNED,
+                        AssignmentStatus.IN_PROGRESS,
+                        AssignmentStatus.RETURNED,
+                    )
+                ),
+            )
+        )
+        is None
+    )
+    assert db.scalar(
+        select(AuditLog).where(
+            AuditLog.event_type == "task_assignment_cancelled_membership_removed"
+        )
+    )
+
+    client.cookies.clear()
+    login(client, annotator.email)
+    assert client.get(f"/annotator/assignments/{assignment['id']}/task").status_code == 404
+    assert client.get("/annotator/assignments").json()["total"] == 0
+
+
+def test_only_owners_manage_ownership_and_final_owner_is_protected(
+    client: TestClient, db: Session, create_user
+) -> None:
+    owner = create_user(email="owner@example.com", username="owner", role=UserRole.ADMIN)
+    organization_admin = create_user(
+        email="org-admin@example.com", username="org-admin", role=UserRole.ADMIN
+    )
+    candidate = create_user(
+        email="candidate@example.com", username="candidate", role=UserRole.ADMIN
+    )
+    login(client, owner.email)
+    organization = create_org(client, "ownership-org")
+    assert (
+        client.post(
+            f"/admin/organizations/{organization['id']}/members",
+            json={"user_id": str(organization_admin.id), "membership_role": "admin"},
+        ).status_code
+        == 201
+    )
+
+    final_owner_removal = client.delete(
+        f"/admin/organizations/{organization['id']}/members/{owner.id}"
+    )
+    assert final_owner_removal.status_code == 409
+
+    client.cookies.clear()
+    login(client, organization_admin.email)
+    assert (
+        client.post(
+            f"/admin/organizations/{organization['id']}/members",
+            json={"user_id": str(candidate.id), "membership_role": "owner"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(f"/admin/organizations/{organization['id']}/members/{owner.id}").status_code
+        == 403
+    )
+
+    client.cookies.clear()
+    login(client, owner.email)
+    addition = client.post(
+        f"/admin/organizations/{organization['id']}/members",
+        json={"user_id": str(candidate.id), "membership_role": "owner"},
+    )
+    assert addition.status_code == 201
+    assert addition.json()["membership_role"] == "owner"
+    assert db.scalar(
+        select(OrganizationMembership).where(
+            OrganizationMembership.organization_id == uuid.UUID(organization["id"]),
+            OrganizationMembership.user_id == candidate.id,
+            OrganizationMembership.membership_role == MembershipRole.OWNER,
+            OrganizationMembership.is_active.is_(True),
+        )
+    )
+    assert (
+        client.delete(
+            f"/admin/organizations/{organization['id']}/members/{candidate.id}"
+        ).status_code
+        == 204
+    )

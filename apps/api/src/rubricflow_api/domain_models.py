@@ -12,6 +12,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -170,7 +171,10 @@ class Project(TimestampMixin, Base):
         index=True,
     )
     created_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
-    __table_args__ = (UniqueConstraint("organization_id", "slug", name="uq_project_org_slug"),)
+    __table_args__ = (
+        UniqueConstraint("organization_id", "slug", name="uq_project_org_slug"),
+        UniqueConstraint("id", "organization_id", name="uq_project_id_organization"),
+    )
 
 
 class Rubric(TimestampMixin, Base):
@@ -179,9 +183,7 @@ class Rubric(TimestampMixin, Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("organizations.id", ondelete="CASCADE"), index=True, nullable=False
     )
-    project_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("projects.id", ondelete="CASCADE"), index=True, nullable=False
-    )
+    project_id: Mapped[uuid.UUID] = mapped_column(index=True, nullable=False)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
@@ -192,6 +194,12 @@ class Rubric(TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("project_id", "version", name="uq_rubric_project_version"),
         CheckConstraint("version >= 1", name="ck_rubric_version_positive"),
+        ForeignKeyConstraint(
+            ["project_id", "organization_id"],
+            ["projects.id", "projects.organization_id"],
+            name="fk_rubric_project_organization",
+            ondelete="CASCADE",
+        ),
     )
 
 
@@ -246,6 +254,7 @@ class TaskBatch(TimestampMixin, Base):
         nullable=False,
     )
     created_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    __table_args__ = (UniqueConstraint("id", "project_id", name="uq_task_batch_id_project"),)
 
 
 class Task(TimestampMixin, Base):
@@ -254,12 +263,8 @@ class Task(TimestampMixin, Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("organizations.id", ondelete="CASCADE"), index=True, nullable=False
     )
-    project_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("projects.id", ondelete="CASCADE"), index=True, nullable=False
-    )
-    batch_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("task_batches.id", ondelete="SET NULL"), index=True
-    )
+    project_id: Mapped[uuid.UUID] = mapped_column(index=True, nullable=False)
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(index=True)
     external_id: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
     task_type: Mapped[str] = mapped_column(String(80), nullable=False)
     source_payload: Mapped[dict[str, Any]] = mapped_column(json_type, nullable=False)
@@ -279,6 +284,17 @@ class Task(TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("project_id", "external_id", name="uq_task_project_external_id"),
         CheckConstraint("priority >= 0", name="ck_task_priority_nonnegative"),
+        ForeignKeyConstraint(
+            ["project_id", "organization_id"],
+            ["projects.id", "projects.organization_id"],
+            name="fk_task_project_organization",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["batch_id", "project_id"],
+            ["task_batches.id", "task_batches.project_id"],
+            name="fk_task_batch_project",
+        ),
     )
 
 

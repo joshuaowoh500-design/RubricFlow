@@ -8,6 +8,11 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from rubricflow_api.assignment_services import (
+    ACTIVE_ASSIGNMENT_STATUSES,
+    cancel_assignments_for_removed_member,
+    recalculate_task_status,
+)
 from rubricflow_api.audit import record_audit_event
 from rubricflow_api.dependencies import AdminUser, DbSession
 from rubricflow_api.domain_models import (
@@ -52,11 +57,6 @@ from rubricflow_api.models import User, UserRole
 
 router = APIRouter(prefix="/admin", tags=["admin workspaces"])
 manager_roles = (MembershipRole.OWNER, MembershipRole.ADMIN)
-active_assignment_statuses = (
-    AssignmentStatus.ASSIGNED,
-    AssignmentStatus.IN_PROGRESS,
-    AssignmentStatus.RETURNED,
-)
 allowed_project_transitions = {
     ProjectStatus.DRAFT: {ProjectStatus.ACTIVE, ProjectStatus.ARCHIVED},
     ProjectStatus.ACTIVE: {
@@ -205,7 +205,7 @@ def make_assignment(
         select(TaskAssignment.id).where(
             TaskAssignment.task_id == task.id,
             TaskAssignment.annotator_id == payload.annotator_id,
-            TaskAssignment.status.in_(active_assignment_statuses),
+            TaskAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
         )
     )
     if duplicate is not None:
@@ -297,6 +297,15 @@ def add_member(
     admin: AdminUser,
 ) -> OrganizationMembership:
     managed_organization(db, organization_id, admin.id)
+    actor_membership = manager_membership(db, organization_id, admin.id)
+    if (
+        payload.membership_role is MembershipRole.OWNER
+        and actor_membership.membership_role is not MembershipRole.OWNER
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only an organization owner may grant ownership",
+        )
     user = db.get(User, payload.user_id)
     expected_role = (
         UserRole.ANNOTATOR
@@ -385,9 +394,37 @@ def remove_member(
     )
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+    if target.membership_role is MembershipRole.OWNER:
+        if membership.membership_role is not MembershipRole.OWNER:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only an organization owner may remove an owner",
+            )
+        active_owner_count = db.scalar(
+            select(func.count())
+            .select_from(OrganizationMembership)
+            .where(
+                OrganizationMembership.organization_id == organization_id,
+                OrganizationMembership.membership_role == MembershipRole.OWNER,
+                OrganizationMembership.is_active.is_(True),
+            )
+        )
+        if active_owner_count == 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot remove the final active organization owner",
+            )
     if target.id == membership.id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot remove yourself"
+        )
+    if target.membership_role is MembershipRole.ANNOTATOR:
+        cancel_assignments_for_removed_member(
+            db,
+            organization_id=organization_id,
+            annotator_id=target.user_id,
+            actor_id=admin.id,
+            ip_address=request.client.host if request.client else None,
         )
     target.is_active = False
     audit(
@@ -828,7 +865,7 @@ def list_tasks(
         filters.extend(
             [
                 TaskAssignment.annotator_id == annotator_id,
-                TaskAssignment.status.in_(active_assignment_statuses),
+                TaskAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
             ]
         )
     total = db.scalar(count_statement.where(*filters)) or 0
@@ -965,20 +1002,11 @@ def cancel_assignment(
     if assignment is None or task is None:
         raise HTTPException(status_code=404, detail="Assignment not found")
     manager_membership(db, task.organization_id, admin.id)
-    if assignment.status not in active_assignment_statuses:
+    if assignment.status not in ACTIVE_ASSIGNMENT_STATUSES:
         raise HTTPException(status_code=409, detail="Assignment is not active")
     assignment.status = AssignmentStatus.CANCELLED
-    remaining = db.scalar(
-        select(func.count())
-        .select_from(TaskAssignment)
-        .where(
-            TaskAssignment.task_id == task.id,
-            TaskAssignment.id != assignment.id,
-            TaskAssignment.status.in_(active_assignment_statuses),
-        )
-    )
-    if not remaining:
-        task.status = TaskStatus.PENDING
+    db.flush()
+    recalculate_task_status(db, task.id)
     audit(db, request, admin.id, "task_assignment_cancelled", {"assignment_id": str(assignment.id)})
     db.commit()
     db.refresh(assignment)
@@ -998,7 +1026,7 @@ def reassign_task(
     if previous is None or task is None:
         raise HTTPException(status_code=404, detail="Assignment not found")
     manager_membership(db, task.organization_id, admin.id)
-    if previous.status not in active_assignment_statuses:
+    if previous.status not in ACTIVE_ASSIGNMENT_STATUSES:
         raise HTTPException(status_code=409, detail="Assignment is not active")
     previous.status = AssignmentStatus.CANCELLED
     assignment = make_assignment(db, task, payload, admin.id)

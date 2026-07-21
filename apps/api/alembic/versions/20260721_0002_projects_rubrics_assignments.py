@@ -153,6 +153,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["created_by_id"], ["users.id"]),
         sa.ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("id", "organization_id", name="uq_project_id_organization"),
         sa.UniqueConstraint("organization_id", "slug", name="uq_project_org_slug"),
     )
     op.create_index("ix_projects_organization_id", "projects", ["organization_id"])
@@ -171,7 +172,12 @@ def upgrade() -> None:
         *timestamps(),
         sa.ForeignKeyConstraint(["created_by_id"], ["users.id"]),
         sa.ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(
+            ["project_id", "organization_id"],
+            ["projects.id", "projects.organization_id"],
+            name="fk_rubric_project_organization",
+            ondelete="CASCADE",
+        ),
         sa.PrimaryKeyConstraint("id"),
         sa.CheckConstraint("version >= 1", name="ck_rubric_version_positive"),
         sa.UniqueConstraint("project_id", "version", name="uq_rubric_project_version"),
@@ -215,6 +221,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["created_by_id"], ["users.id"]),
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("id", "project_id", name="uq_task_batch_id_project"),
     )
     op.create_index("ix_task_batches_project_id", "task_batches", ["project_id"])
 
@@ -233,10 +240,19 @@ def upgrade() -> None:
         sa.Column("created_by_id", sa.Uuid(), nullable=False),
         *timestamps(),
         sa.CheckConstraint("priority >= 0", name="ck_task_priority_nonnegative"),
-        sa.ForeignKeyConstraint(["batch_id"], ["task_batches.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["created_by_id"], ["users.id"]),
         sa.ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(
+            ["project_id", "organization_id"],
+            ["projects.id", "projects.organization_id"],
+            name="fk_task_project_organization",
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["batch_id", "project_id"],
+            ["task_batches.id", "task_batches.project_id"],
+            name="fk_task_batch_project",
+        ),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("project_id", "external_id", name="uq_task_project_external_id"),
     )

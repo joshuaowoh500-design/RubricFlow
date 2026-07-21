@@ -8,6 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 
+from rubricflow_api.assignment_services import expire_overdue_assignments
 from rubricflow_api.audit import record_audit_event
 from rubricflow_api.dependencies import AnnotatorUser, DbSession
 from rubricflow_api.domain_models import (
@@ -63,6 +64,7 @@ def owned_assignment(
 
 @router.get("/assignments", response_model=Page[AssignmentQueueItem])
 def assignment_queue(
+    request: Request,
     db: DbSession,
     user: AnnotatorUser,
     page: int = Query(default=1, ge=1),
@@ -70,6 +72,11 @@ def assignment_queue(
     assignment_status: Annotated[AssignmentStatus | None, Query(alias="status")] = None,
     project_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
+    expire_overdue_assignments(
+        db,
+        annotator_id=user.id,
+        ip_address=request.client.host if request.client else None,
+    )
     filters: list[Any] = [
         TaskAssignment.annotator_id == user.id,
         OrganizationMembership.user_id == user.id,
@@ -131,8 +138,14 @@ def assignment_queue(
 
 @router.get("/assignments/{assignment_id}/task", response_model=AssignedTaskDetail)
 def assigned_task(
-    assignment_id: uuid.UUID, db: DbSession, user: AnnotatorUser
+    assignment_id: uuid.UUID, request: Request, db: DbSession, user: AnnotatorUser
 ) -> AssignedTaskDetail:
+    expire_overdue_assignments(
+        db,
+        annotator_id=user.id,
+        assignment_id=assignment_id,
+        ip_address=request.client.host if request.client else None,
+    )
     assignment, task, project = owned_assignment(db, assignment_id, user.id)
     return AssignedTaskDetail(
         assignment=AssignmentResponse.model_validate(assignment),
@@ -148,6 +161,12 @@ def start_assignment(
     db: DbSession,
     user: AnnotatorUser,
 ) -> TaskAssignment:
+    expire_overdue_assignments(
+        db,
+        annotator_id=user.id,
+        assignment_id=assignment_id,
+        ip_address=request.client.host if request.client else None,
+    )
     assignment, task, _ = owned_assignment(db, assignment_id, user.id)
     if assignment.status is AssignmentStatus.IN_PROGRESS:
         return assignment
