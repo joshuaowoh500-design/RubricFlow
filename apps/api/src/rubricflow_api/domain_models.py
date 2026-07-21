@@ -28,7 +28,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from rubricflow_api.database import Base
 from rubricflow_api.models import utc_now
 
-json_type = JSON().with_variant(JSONB(), "postgresql")
+json_type = JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
 
 
 class MembershipRole(StrEnum):
@@ -186,6 +186,7 @@ class Rubric(TimestampMixin, Base):
     project_id: Mapped[uuid.UUID] = mapped_column(index=True, nullable=False)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
+    instructions: Mapped[dict[str, Any]] = mapped_column(json_type, default=dict, nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default="true", nullable=False
@@ -200,6 +201,7 @@ class Rubric(TimestampMixin, Base):
             name="fk_rubric_project_organization",
             ondelete="CASCADE",
         ),
+        UniqueConstraint("id", "project_id", "organization_id", name="uq_rubric_context"),
     )
 
 
@@ -226,6 +228,7 @@ class RubricCriterion(TimestampMixin, Base):
     minimum_score: Mapped[int | None] = mapped_column(Integer)
     maximum_score: Mapped[int | None] = mapped_column(Integer)
     allowed_options: Mapped[list[str] | None] = mapped_column(json_type)
+    configuration: Mapped[dict[str, Any]] = mapped_column(json_type, default=dict, nullable=False)
     __table_args__ = (
         UniqueConstraint("rubric_id", "display_order", name="uq_criterion_rubric_order"),
         CheckConstraint(
@@ -295,6 +298,7 @@ class Task(TimestampMixin, Base):
             ["task_batches.id", "task_batches.project_id"],
             name="fk_task_batch_project",
         ),
+        UniqueConstraint("id", "project_id", "organization_id", name="uq_task_context"),
     )
 
 
@@ -334,4 +338,5 @@ class TaskAssignment(TimestampMixin, Base):
             sqlite_where=text("status IN ('assigned', 'in_progress', 'returned')"),
         ),
         Index("ix_assignment_annotator_status", "annotator_id", "status"),
+        UniqueConstraint("id", "task_id", "annotator_id", name="uq_assignment_context"),
     )

@@ -8,7 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 
-from rubricflow_api.assignment_services import expire_overdue_assignments
+from rubricflow_api.assignment_services import expire_overdue_assignments, recalculate_task_status
 from rubricflow_api.audit import record_audit_event
 from rubricflow_api.dependencies import AnnotatorUser, DbSession
 from rubricflow_api.domain_models import (
@@ -18,7 +18,6 @@ from rubricflow_api.domain_models import (
     Project,
     Task,
     TaskAssignment,
-    TaskStatus,
 )
 from rubricflow_api.domain_schemas import (
     AssignedTaskDetail,
@@ -174,7 +173,8 @@ def start_assignment(
         raise HTTPException(status_code=409, detail="Assignment cannot be started")
     assignment.status = AssignmentStatus.IN_PROGRESS
     assignment.started_at = datetime.now(UTC)
-    task.status = TaskStatus.IN_PROGRESS
+    db.flush()
+    recalculate_task_status(db, task.id)
     record_audit_event(
         db,
         "task_assignment_started",

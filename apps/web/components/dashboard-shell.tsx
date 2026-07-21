@@ -6,7 +6,7 @@ export function DashboardShell({ title, children }: { title: string; children: R
   return (
     <div className="min-h-screen bg-slate-950 text-slate-50">
       <header className="border-b border-slate-800">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
+        <div className="mx-auto flex max-w-screen-2xl items-center justify-between px-6 py-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.25em] text-sky-400">
               RubricFlow Enterprise
@@ -16,7 +16,7 @@ export function DashboardShell({ title, children }: { title: string; children: R
           <LogoutButton />
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-6 py-10">{children}</main>
+      <main className="mx-auto max-w-screen-2xl px-6 py-8">{children}</main>
     </div>
   );
 }

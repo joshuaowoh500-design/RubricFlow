@@ -13,8 +13,12 @@ export class ApiError extends Error {
 
 async function parseError(response: Response): Promise<string> {
   try {
-    const body = (await response.json()) as { detail?: string };
-    return body.detail ?? "Request failed";
+    const body = (await response.json()) as {
+      detail?: string | { message?: string; errors?: Record<string, string> };
+    };
+    if (typeof body.detail === "string") return body.detail;
+    if (body.detail?.message) return body.detail.message;
+    return "Request failed";
   } catch {
     return "Request failed";
   }

@@ -1,0 +1,132 @@
+{
+  "name": "Autodubbing quality example",
+  "description": "Example configuration for the universal evaluation engine.",
+  "version": 1,
+  "instructions": {
+    "title": "Autodubbing evaluation",
+    "formatted_text": "Compare the original and dubbed media. Evaluate each dimension independently at normal playback speed before replaying difficult segments.",
+    "rejection_guidance": "Reject only when required media is missing, corrupt, or in the wrong language.",
+    "playback_notes": "Do not autoplay. Use the playback-speed control only when closer inspection is needed.",
+    "rejection_reasons": [
+      {
+        "value": "missing_or_corrupt_media",
+        "label": "Required media is missing or corrupt",
+        "comment_required": true
+      },
+      {
+        "value": "wrong_language",
+        "label": "Media is in the wrong language",
+        "comment_required": false
+      }
+    ]
+  },
+  "criteria": [
+    {
+      "name": "Translation Accuracy",
+      "display_order": 0,
+      "criterion_type": "numeric_score",
+      "is_required": true,
+      "minimum_score": 1,
+      "maximum_score": 5,
+      "configuration": { "helper_text": "Rate preservation of meaning and factual detail." }
+    },
+    {
+      "name": "Voice Naturalness",
+      "display_order": 1,
+      "criterion_type": "numeric_score",
+      "is_required": true,
+      "minimum_score": 1,
+      "maximum_score": 5,
+      "configuration": {}
+    },
+    {
+      "name": "Audio Quality Degradation",
+      "display_order": 2,
+      "criterion_type": "numeric_score",
+      "is_required": true,
+      "minimum_score": 1,
+      "maximum_score": 5,
+      "configuration": {}
+    },
+    {
+      "name": "Prosody Similarity",
+      "display_order": 3,
+      "criterion_type": "numeric_score",
+      "is_required": true,
+      "minimum_score": 1,
+      "maximum_score": 5,
+      "configuration": {}
+    },
+    {
+      "name": "Voice Similarity",
+      "display_order": 4,
+      "criterion_type": "numeric_score",
+      "is_required": true,
+      "minimum_score": 1,
+      "maximum_score": 5,
+      "configuration": {}
+    },
+    {
+      "name": "Lipsync Accuracy",
+      "display_order": 5,
+      "criterion_type": "numeric_score",
+      "is_required": true,
+      "minimum_score": 1,
+      "maximum_score": 5,
+      "configuration": {}
+    },
+    {
+      "name": "Lipsync Naturalness",
+      "display_order": 6,
+      "criterion_type": "numeric_score",
+      "is_required": true,
+      "minimum_score": 1,
+      "maximum_score": 5,
+      "configuration": {}
+    },
+    {
+      "name": "Visual issues",
+      "display_order": 7,
+      "criterion_type": "multi_select",
+      "is_required": true,
+      "allowed_options": [
+        "Lips and audio out of sync",
+        "Lips moving with no audio",
+        "Lower-face blurriness",
+        "Mouth or lip jitter",
+        "Mouth or face blending artifacts",
+        "Unnatural skin tone or mouth color",
+        "Unnatural teeth or lips",
+        "Teeth or lips not matching the original speaker",
+        "Other issue",
+        "No issue found"
+      ],
+      "configuration": {
+        "comment_required_options": ["Other issue"],
+        "exclusive_options": ["No issue found"]
+      }
+    },
+    {
+      "name": "Visual issue comment",
+      "display_order": 8,
+      "criterion_type": "text",
+      "is_required": false,
+      "configuration": { "max_length": 2000 }
+    },
+    {
+      "name": "Comfort sharing",
+      "display_order": 9,
+      "criterion_type": "single_select",
+      "is_required": true,
+      "allowed_options": ["Comfortable sharing", "Unsure", "Not comfortable sharing"],
+      "configuration": {}
+    },
+    {
+      "name": "Final rationale",
+      "display_order": 10,
+      "criterion_type": "text",
+      "is_required": true,
+      "configuration": { "is_final_rationale": true, "max_length": 5000 }
+    }
+  ]
+}
