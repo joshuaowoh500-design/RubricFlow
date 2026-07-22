@@ -102,7 +102,8 @@ def upgrade() -> None:
         ),
     )
     op.execute(
-        "UPDATE rubrics SET status = CASE WHEN is_active THEN 'published' ELSE 'archived' END"
+        "UPDATE rubrics SET status = CASE WHEN is_active "
+        "THEN 'published'::rubric_status ELSE 'archived'::rubric_status END"
     )
     op.create_index("ix_rubrics_status", "rubrics", ["status"])
     op.drop_column("rubrics", "is_active")

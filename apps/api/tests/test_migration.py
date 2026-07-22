@@ -189,5 +189,5 @@ def test_phase_four_point_five_migration_upgrade_and_downgrade_paths(monkeypatch
         ("projects", "review_required"),
         ("projects", "required_annotations_per_task"),
     ]
-    assert any("is_active THEN 'published'" in statement for statement in executed)
+    assert any("'published'::rubric_status" in statement for statement in executed)
     assert any("task_status_phase_4_5" in statement for statement in executed)
