@@ -100,6 +100,10 @@ jobs:
             "http://localhost:8000/admin/rubrics/${replacement_rubric_id}/publish" \
             > /tmp/published-replacement-rubric.json
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            "http://localhost:8000/admin/projects/${project_id}/rubrics/${replacement_rubric_id}/criteria" \
+            > /tmp/replacement-criteria.json
+          criterion_id="$(jq --raw-output '.[0].id' /tmp/replacement-criteria.json)"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --request PATCH --header 'Content-Type: application/json' \
             --data '{"required_annotations_per_task":1,"review_required":false,"completion_policy":"all_assigned","rejected_evaluations_count_as_valid":false}' \
             "http://localhost:8000/admin/projects/${project_id}/settings" > /tmp/project-settings.json
