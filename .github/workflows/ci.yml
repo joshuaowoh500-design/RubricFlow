@@ -84,7 +84,7 @@ jobs:
             (
               curl --silent --show-error --cookie /tmp/rubricflow-cookies \
                 --request POST --output "/tmp/rubric-version-${request_number}.json" \
-                --write-out '%{http_code}' \
+                --write-out '%{http_code}\n' \
                 "http://localhost:8000/admin/rubrics/${rubric_id}/versions" \
                 > "/tmp/rubric-version-${request_number}.status"
             ) &
@@ -137,7 +137,7 @@ jobs:
             (
               curl --silent --show-error --cookie /tmp/rubricflow-cookies \
                 --request POST --output "/tmp/archive-${archive_id}.json" \
-                --write-out '%{http_code}' \
+                --write-out '%{http_code}\n' \
                 "http://localhost:8000/admin/rubrics/${archive_id}/archive" \
                 > "/tmp/archive-${archive_id}.status"
             ) &
