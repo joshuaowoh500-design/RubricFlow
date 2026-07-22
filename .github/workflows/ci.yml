@@ -181,6 +181,7 @@ jobs:
             --data '{"version":0,"rejection_reason":"invalid_media"}' \
             "http://localhost:8000/annotator/evaluations/${reject_evaluation_id}/reject" > /tmp/rejected-evaluation.json
           test "$(jq --raw-output .status /tmp/rejected-evaluation.json)" = "rejected"
+          sh scripts/verify-phase-5-review-workflow.sh
       - name: Show service logs
         if: always()
         run: docker compose logs

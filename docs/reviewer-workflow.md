@@ -1,0 +1,59 @@
+# Reviewer workflow
+
+Phase Five places an auditable review boundary between annotation submission and final task completion. Reviewers have a dedicated account role and an active `reviewer` membership in each organization where they work. They cannot use Annotator or Admin endpoints, cannot modify rubrics, and cannot review an evaluation they annotated. Resource lookups always include the review owner and active organization membership so another reviewer or another tenant receives a non-disclosing `404`.
+
+## Assignment and workload
+
+When an evaluation is submitted for a project with `review_required=true`, the service automatically selects the eligible reviewer with the fewest active review assignments. Candidate ordering is deterministic when workloads tie. Automatic selection locks the organization row so concurrent submissions within one tenant do not select against the same stale workload snapshot.
+
+If no reviewer is available, the task remains `awaiting_review`. An Owner or organization Admin may assign it later with the manual endpoint or retry automatic assignment. A partial unique index allows only one `assigned` or `in_progress` review per evaluation. Completed and cancelled review rows remain as history, so a corrected resubmission creates a new review cycle without erasing the previous return.
+
+Each review assignment stores the evaluation's submission time, so returned queue entries retain their original ordering context after the live evaluation reopens. Disabling review for a project cancels its active reviews before recalculating tasks, preventing stale reviewer work against tasks that can now complete directly.
+
+## Lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> assigned: manual or automatic assignment
+    assigned --> in_progress: reviewer starts
+    assigned --> completed: decision
+    in_progress --> completed: decision
+    assigned --> cancelled: reviewer membership removed
+    in_progress --> cancelled: reviewer membership removed
+    completed --> [*]
+```
+
+A completed review records exactly one decision:
+
+- `approved`: the annotation assignment becomes `approved`; the evaluation remains locked and submitted.
+- `rejected`: the evaluation becomes locked and rejected. Whether it satisfies the task policy is controlled by `rejected_evaluations_count_as_valid`.
+- `returned`: the evaluation reopens as `in_progress`, the annotation assignment becomes `returned`, stored responses remain intact, and the task becomes `returned`. Resubmission creates a new review assignment.
+
+Return comments are exposed read-only in the Annotator evaluation workspace so the correction request is actionable.
+
+Each mutation locks the review row and checks its version. Decisions also lock the evaluation and annotation assignment before updating them. A duplicate or stale action receives `409 Conflict` and cannot add a second decision.
+
+## Task completion policies
+
+For review-required projects, only reviewed outcomes count:
+
+- an approved submitted evaluation is valid;
+- a reviewer-rejected evaluation is valid only when rejected evaluations are explicitly configured to count;
+- an unreviewed submission keeps the task at `awaiting_review`;
+- a returned annotation takes precedence and moves the task to `returned` until annotation resumes;
+- `all_assigned` requires all non-cancelled annotation assignments to be terminal, no unresolved reviews, and at least one valid reviewed outcome;
+- `minimum_required` and `first_valid_submission` complete when their reviewed threshold is met.
+
+Explicitly cancelled or completed tasks remain terminal.
+
+## Comments and history
+
+Review comments are append-only rows. A comment is either overall or linked to a criterion ID from the evaluation's immutable rubric snapshot. Unknown criterion IDs are rejected. There are no update or delete endpoints, and comments cannot be added after the review completes.
+
+History rows are also append-only. Assignment, start, approval, rejection, return, and automatic cancellation record the reviewer, timestamp, previous state, new state, and a decision-time snapshot of all review comments. Matching audit events are stored in the platform audit log.
+
+## Known Phase Five boundaries
+
+Phase Five does not implement reviewer calibration, consensus adjudication, analytics, dataset export, notification delivery, or private-object signed URL generation. Evaluation media continues to require browser-loadable HTTPS URLs.
+
+The Phase Five downgrade removes review-only tables. Reviewer accounts and memberships are preserved by mapping them to inactive Annotator records before the PostgreSQL enum types are rebuilt; this avoids destructive user deletion or accidental access after rollback. A `returned` task is mapped to `assigned`, the nearest Phase 4.5 state.

@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from rubricflow_api.audit import record_audit_event
@@ -54,26 +54,75 @@ def recalculate_task_status(db: Session, task_id: uuid.UUID) -> None:
         status for status in assignment_statuses if status in ACTIVE_ASSIGNMENT_STATUSES
     }
 
-    # Imported here to keep the assignment/domain service usable while the
-    # evaluation models are registered during application startup.
+    # Imported here to avoid a module cycle with the evaluation/review services.
     from rubricflow_api.evaluation_models import EvaluationSession, EvaluationStatus
-
-    valid_evaluation_statuses = [EvaluationStatus.SUBMITTED]
-    if project.rejected_evaluations_count_as_valid:
-        valid_evaluation_statuses.append(EvaluationStatus.REJECTED)
-    valid_annotation_count = (
-        db.scalar(
-            select(func.count())
-            .select_from(EvaluationSession)
-            .join(TaskAssignment, TaskAssignment.id == EvaluationSession.assignment_id)
-            .where(
-                EvaluationSession.task_id == task_id,
-                EvaluationSession.status.in_(valid_evaluation_statuses),
-                TaskAssignment.status.in_((AssignmentStatus.SUBMITTED, AssignmentStatus.APPROVED)),
-            )
-        )
-        or 0
+    from rubricflow_api.review_models import (
+        ReviewAssignment,
+        ReviewAssignmentStatus,
+        ReviewDecision,
     )
+
+    evaluations = list(
+        db.scalars(select(EvaluationSession).where(EvaluationSession.task_id == task_id))
+    )
+    review_rows = list(
+        db.scalars(select(ReviewAssignment).where(ReviewAssignment.task_id == task_id))
+    )
+    reviews_by_evaluation: dict[uuid.UUID, list[ReviewAssignment]] = {}
+    for review in review_rows:
+        reviews_by_evaluation.setdefault(review.evaluation_id, []).append(review)
+
+    valid_annotation_count = 0
+    unresolved_review_count = 0
+    assignments_by_id = {
+        assignment.id: assignment
+        for assignment in db.scalars(
+            select(TaskAssignment).where(TaskAssignment.task_id == task_id)
+        )
+    }
+    for evaluation in evaluations:
+        assignment = assignments_by_id.get(evaluation.assignment_id)
+        if assignment is None:
+            continue
+        if not project.review_required:
+            if assignment.status in (AssignmentStatus.SUBMITTED, AssignmentStatus.APPROVED) and (
+                evaluation.status is EvaluationStatus.SUBMITTED
+                or (
+                    project.rejected_evaluations_count_as_valid
+                    and evaluation.status is EvaluationStatus.REJECTED
+                )
+            ):
+                valid_annotation_count += 1
+            continue
+        evaluation_reviews = reviews_by_evaluation.get(evaluation.id, [])
+        approved = assignment.status is AssignmentStatus.APPROVED and any(
+            review.status == ReviewAssignmentStatus.COMPLETED.value
+            and review.decision == ReviewDecision.APPROVED.value
+            for review in evaluation_reviews
+        )
+        rejected_by_reviewer = any(
+            review.status == ReviewAssignmentStatus.COMPLETED.value
+            and review.decision == ReviewDecision.REJECTED.value
+            for review in evaluation_reviews
+        )
+        if approved and (
+            evaluation.status is EvaluationStatus.SUBMITTED
+            or (
+                evaluation.status is EvaluationStatus.REJECTED
+                and project.rejected_evaluations_count_as_valid
+            )
+        ):
+            valid_annotation_count += 1
+        elif rejected_by_reviewer and project.rejected_evaluations_count_as_valid:
+            valid_annotation_count += 1
+        elif assignment.status is AssignmentStatus.SUBMITTED and (
+            evaluation.status is EvaluationStatus.SUBMITTED
+            or (
+                evaluation.status is EvaluationStatus.REJECTED
+                and project.rejected_evaluations_count_as_valid
+            )
+        ):
+            unresolved_review_count += 1
     non_cancelled_statuses = [
         status for status in assignment_statuses if status is not AssignmentStatus.CANCELLED
     ]
@@ -81,21 +130,27 @@ def recalculate_task_status(db: Session, task_id: uuid.UUID) -> None:
         status in ACTIVE_ASSIGNMENT_STATUSES for status in non_cancelled_statuses
     )
     if project.completion_policy is CompletionPolicy.ALL_ASSIGNED:
-        policy_satisfied = all_assignments_terminal and valid_annotation_count >= 1
+        policy_satisfied = (
+            all_assignments_terminal
+            and valid_annotation_count >= 1
+            and (not project.review_required or unresolved_review_count == 0)
+        )
     elif project.completion_policy is CompletionPolicy.MINIMUM_REQUIRED:
         policy_satisfied = valid_annotation_count >= project.required_annotations_per_task
     else:
         policy_satisfied = valid_annotation_count >= 1
 
     if policy_satisfied:
-        task.status = (
-            TaskStatus.AWAITING_REVIEW if project.review_required else TaskStatus.COMPLETED
-        )
+        task.status = TaskStatus.COMPLETED
         return
     if AssignmentStatus.IN_PROGRESS in active_statuses:
         task.status = TaskStatus.IN_PROGRESS
+    elif AssignmentStatus.RETURNED in active_statuses:
+        task.status = TaskStatus.RETURNED
     elif active_statuses:
         task.status = TaskStatus.ASSIGNED
+    elif project.review_required and unresolved_review_count:
+        task.status = TaskStatus.AWAITING_REVIEW
     else:
         task.status = TaskStatus.PENDING
 

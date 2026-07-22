@@ -1,8 +1,8 @@
 # Phase 4.5 stabilization and completion policy
 
-Phase 4.5 prepares RubricFlow for the reviewer workflow without implementing reviewer actions.
-It adds an explicit rubric publishing lifecycle, project-level annotation completion policy, and
-the `awaiting_review` task state.
+Phase 4.5 introduced the rubric and completion-policy foundation later consumed by the Phase Five
+reviewer workflow. This document retains the Phase 4.5 rules and notes where Phase Five now owns
+the transition.
 
 ## Rubric lifecycle
 
@@ -68,15 +68,16 @@ Administrators replace the complete four-field setting group with
 `PATCH /admin/projects/{project_id}/settings`. The API validates the annotation minimum, records
 the previous and current settings in an audit event, and recalculates tasks in that project.
 
-A valid annotation is an evaluation whose assignment is `submitted` or `approved` and whose
-evaluation is `submitted`. A `rejected` evaluation counts only when
+Without required review, a valid annotation is an evaluation whose assignment is `submitted` or
+`approved` and whose evaluation is `submitted`. With required review, only an approved submitted
+evaluation counts. A reviewer-rejected evaluation counts only when
 `rejected_evaluations_count_as_valid` is explicitly enabled. The extra setting makes the
 exception visible and auditable rather than silently changing rejection semantics.
 
 For threshold policies (`minimum_required` and `first_valid_submission`), satisfying the policy
-advances the task even if surplus assignments still exist. Those assignments are not silently
-deleted or rewritten; assignment and task lifecycle remain separate. Phase Five can decide
-whether reviewer actions should cancel or retain surplus work.
+advances the task even if surplus assignments or reviews still exist. Those records are retained
+and are not silently deleted or rewritten; assignment, review, and task lifecycles remain
+separate.
 
 ## Assignment status handling
 
@@ -98,12 +99,12 @@ All assignment and evaluation transitions use one task lifecycle calculation:
 
 1. Explicitly `completed` and `cancelled` tasks remain terminal. In particular, project-setting
    changes do not reopen historical completed work.
-2. If the completion policy is satisfied, the task becomes `awaiting_review` when
-   `review_required` is true, otherwise `completed`.
+2. Without required review, satisfying the completion policy completes the task. With required
+   review, submitted outcomes remain `awaiting_review` until reviewed outcomes satisfy the policy.
 3. If the policy is not satisfied and any assignment is `in_progress`, the task is
    `in_progress`.
-4. If the policy is not satisfied and any assignment is `assigned` or `returned`, the task is
-   `assigned`.
+4. If the policy is not satisfied and an assignment is `returned`, the task is `returned`; an
+   ordinary `assigned` assignment makes the task `assigned`.
 5. Otherwise the task is `pending`.
 
 The calculation locks the task row before reading assignments and evaluations. Concurrent
@@ -118,11 +119,9 @@ Every editable evaluation mutation rechecks assignment expiration while holding 
 row lock before writing. Once an in-progress assignment expires, its existing session remains
 available for read-only history but cannot be resumed, autosaved, reset, submitted, or rejected.
 
-The Phase Five return transition is designed now: when a reviewer returns work, the assignment
-will move to `returned`. Valid annotation counting joins through assignment status, so the prior
-submitted evaluation no longer satisfies the policy and the task recalculates to `assigned` (or
-`in_progress` when annotation resumes). Phase 4.5 does not expose reviewer return, approval, or
-adjudication endpoints.
+Phase Five implements the return transition: the assignment moves to `returned`, its evaluation
+reopens without deleting responses, and the task recalculates to `returned` (or `in_progress`
+when annotation resumes). See [Reviewer workflow](reviewer-workflow.md).
 
 ## Evaluation rubric selection
 
@@ -131,8 +130,8 @@ Drafts and archives are ignored. If no published rubric exists, the API returns 
 with `Project has no published rubric`. The selected rubric version and complete rubric snapshot
 are stored on the evaluation session.
 
-## Phase Five boundary
+## Phase boundary
 
-This phase intentionally does not add reviewer approval, reviewer return, adjudication,
-analytics, export, signed media resolution, monitoring, or a visual rubric builder. The
-`awaiting_review` state and return-aware calculation are the handoff points for that work.
+Reviewer approval, rejection, correction returns, comments, history, and workload assignment are
+implemented in Phase Five. Analytics, export, signed media resolution, monitoring, and a visual
+rubric builder remain outside this phase.

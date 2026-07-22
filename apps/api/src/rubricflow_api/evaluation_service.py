@@ -40,6 +40,7 @@ from rubricflow_api.evaluation_schemas import (
     MediaType,
     RejectionRead,
     ResponseValue,
+    ReviewFeedbackRead,
     RubricSnapshot,
     TaskSnapshot,
 )
@@ -298,6 +299,28 @@ def load_rejection(db: Session, evaluation_id: uuid.UUID) -> EvaluationRejection
 
 
 def evaluation_read(db: Session, evaluation: EvaluationSession) -> EvaluationRead:
+    from rubricflow_api.review_models import (
+        ReviewAssignment,
+        ReviewAssignmentStatus,
+        ReviewComment,
+        ReviewDecision,
+    )
+
+    feedback = list(
+        db.scalars(
+            select(ReviewComment)
+            .join(
+                ReviewAssignment,
+                ReviewAssignment.id == ReviewComment.review_assignment_id,
+            )
+            .where(
+                ReviewAssignment.evaluation_id == evaluation.id,
+                ReviewAssignment.status == ReviewAssignmentStatus.COMPLETED.value,
+                ReviewAssignment.decision == ReviewDecision.RETURNED.value,
+            )
+            .order_by(ReviewComment.created_at, ReviewComment.id)
+        )
+    )
     return EvaluationRead(
         id=evaluation.id,
         organization_id=evaluation.organization_id,
@@ -328,6 +351,15 @@ def evaluation_read(db: Session, evaluation: EvaluationSession) -> EvaluationRea
             if (rejection := load_rejection(db, evaluation.id))
             else None
         ),
+        review_feedback=[
+            ReviewFeedbackRead(
+                id=comment.id,
+                criterion_id=comment.criterion_id,
+                comment=comment.comment,
+                created_at=comment.created_at,
+            )
+            for comment in feedback
+        ],
     )
 
 
@@ -633,6 +665,13 @@ def submit_evaluation(
     assignment.status = AssignmentStatus.SUBMITTED
     assignment.submitted_at = now
     db.flush()
+    from rubricflow_api.review_service import ensure_automatic_review_assignment
+
+    ensure_automatic_review_assignment(
+        db,
+        evaluation_id=evaluation.id,
+        ip_address=ip_address,
+    )
     recalculate_task_status(db, task.id)
     audit_evaluation(
         db,
@@ -706,6 +745,13 @@ def reject_evaluation(
     assignment.status = AssignmentStatus.SUBMITTED
     assignment.submitted_at = now
     db.flush()
+    from rubricflow_api.review_service import ensure_automatic_review_assignment
+
+    ensure_automatic_review_assignment(
+        db,
+        evaluation_id=evaluation.id,
+        ip_address=ip_address,
+    )
     recalculate_task_status(db, task.id)
     audit_evaluation(
         db,

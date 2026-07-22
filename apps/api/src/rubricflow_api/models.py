@@ -19,6 +19,7 @@ def utc_now() -> datetime:
 class UserRole(StrEnum):
     ADMIN = "admin"
     ANNOTATOR = "annotator"
+    REVIEWER = "reviewer"
 
 
 class User(Base):

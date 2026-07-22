@@ -2,7 +2,7 @@
 
 Enterprise AI evaluation, annotation, review, and dataset management platform for training and validating large language models.
 
-The repository includes the monorepo foundation, secure authentication, organization/project/rubric/task assignment workflows, and the Phase Four universal evaluation engine. Full reviewer adjudication, analytics, and dataset export remain intentionally out of scope.
+The repository includes the monorepo foundation, secure authentication, organization/project/rubric/task assignment workflows, the universal evaluation engine, and the Phase Five reviewer workflow. Analytics and dataset export remain intentionally out of scope.
 
 ## Repository layout
 
@@ -74,9 +74,9 @@ Then bootstrap the initial Admin:
 python -m rubricflow_api.bootstrap_admin
 ```
 
-Open <http://localhost:3000/login>. Public registration is disabled; Admins create Annotator accounts through `POST /admin/annotators`.
+Open <http://localhost:3000/login>. Public registration is disabled; Admins create Annotator and Reviewer accounts through `POST /admin/annotators` and `POST /admin/reviewers`.
 
-After signing in, an Admin can create an organization at <http://localhost:3000/admin/organizations>, create its first project, define and publish an ordered rubric, add task inventory, and assign tasks to active Annotator members. Annotators see only their own queue at <http://localhost:3000/annotator>; opening an assignment starts or resumes its snapshot-backed evaluation. Submitted and rejected results appear in the project's **Evaluations** section for read-only inspection.
+After signing in, an Admin can create an organization at <http://localhost:3000/admin/organizations>, create its first project, define and publish an ordered rubric, add task inventory, and assign tasks to active Annotator members. Annotators see only their own queue at <http://localhost:3000/annotator>; opening an assignment starts or resumes its snapshot-backed evaluation. Active Reviewer members receive submitted work at <http://localhost:3000/reviewer>, where they can approve, reject, or return it for correction. Submitted and rejected results also appear in the project's **Evaluations** section for read-only inspection.
 
 For a reusable example, configure a project using [`docs/examples/autodubbing-rubric.json`](docs/examples/autodubbing-rubric.json). The renderer does not contain autodubbing-specific field logic; every control comes from the stored rubric snapshot.
 
@@ -111,3 +111,5 @@ See [Project and assignment foundation](docs/project-foundation.md) for organiza
 See [Evaluation engine](docs/evaluation-engine.md) for snapshots, response storage, media payloads, concurrency, validation, UI architecture, security boundaries, and the Phase Five extension points.
 
 See [Phase 4.5 stabilization and completion policy](docs/stabilization-and-completion-policy.md) for rubric publishing, annotation thresholds, valid outcomes, and the `awaiting_review` transition.
+
+See [Reviewer workflow](docs/reviewer-workflow.md) and the [API reference](docs/api.md) for review assignment, RBAC, queues, decisions, immutable comments/history, and task transitions.

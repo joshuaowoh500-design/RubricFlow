@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from rubricflow_api import admin, annotator, auth, evaluations, workspaces
+from rubricflow_api import admin, annotator, auth, evaluations, reviews, workspaces
 from rubricflow_api.config import settings
 
 app = FastAPI(title="RubricFlow API", version="0.1.0")
@@ -18,6 +18,8 @@ app.include_router(workspaces.router)
 app.include_router(annotator.router)
 app.include_router(evaluations.annotator_router)
 app.include_router(evaluations.admin_router)
+app.include_router(reviews.reviewer_router)
+app.include_router(reviews.admin_router)
 
 
 @app.get("/health", tags=["system"])

@@ -60,5 +60,14 @@ def require_annotator(user: CurrentUser) -> User:
     return user
 
 
+def require_reviewer(user: CurrentUser) -> User:
+    if user.role is not UserRole.REVIEWER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
+        )
+    return user
+
+
 AdminUser = Annotated[User, Depends(require_admin)]
 AnnotatorUser = Annotated[User, Depends(require_annotator)]
+ReviewerUser = Annotated[User, Depends(require_reviewer)]

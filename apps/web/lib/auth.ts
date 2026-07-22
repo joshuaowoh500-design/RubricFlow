@@ -68,6 +68,7 @@ export async function logout(): Promise<void> {
   await request<{ message: string }>("/auth/logout", { method: "POST" }, false);
 }
 
-export function dashboardPathForRole(role: UserRole): "/admin" | "/annotator" {
-  return role === "admin" ? "/admin" : "/annotator";
+export function dashboardPathForRole(role: UserRole): "/admin" | "/annotator" | "/reviewer" {
+  if (role === "admin") return "/admin";
+  return role === "reviewer" ? "/reviewer" : "/annotator";
 }

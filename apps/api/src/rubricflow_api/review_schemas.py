@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from rubricflow_api.evaluation_schemas import EvaluationRead, StrictModel
+from rubricflow_api.review_models import ReviewAssignmentStatus, ReviewDecision
+
+
+class ManualReviewAssignment(StrictModel):
+    reviewer_id: uuid.UUID
+
+
+class ReviewVersion(StrictModel):
+    version: int = Field(ge=0)
+
+
+class ReviewCommentWrite(StrictModel):
+    criterion_id: uuid.UUID | None = None
+    comment: str = Field(min_length=1, max_length=10_000)
+
+    @model_validator(mode="after")
+    def strip_comment(self):
+        self.comment = self.comment.strip()
+        if not self.comment:
+            raise ValueError("Comment cannot be blank")
+        return self
+
+
+class ReviewCommentsWrite(ReviewVersion):
+    comments: list[ReviewCommentWrite] = Field(min_length=1, max_length=100)
+
+
+class ReviewDecisionWrite(ReviewVersion):
+    comments: list[ReviewCommentWrite] = Field(default_factory=list, max_length=100)
+
+
+class ReviewReturnWrite(ReviewDecisionWrite):
+    reason: str = Field(min_length=1, max_length=10_000)
+
+    @model_validator(mode="after")
+    def include_reason(self):
+        self.reason = self.reason.strip()
+        if not self.reason:
+            raise ValueError("Return reason cannot be blank")
+        self.comments = [ReviewCommentWrite(comment=self.reason), *self.comments]
+        return self
+
+
+class ReviewCommentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    author_id: uuid.UUID
+    criterion_id: uuid.UUID | None
+    comment: str
+    created_at: datetime
+
+
+class ReviewHistoryRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    reviewer_id: uuid.UUID
+    action: str
+    previous_status: str | None
+    new_status: str
+    comments_snapshot: dict
+    created_at: datetime
+
+
+class ReviewAssignmentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+    id: uuid.UUID
+    organization_id: uuid.UUID
+    project_id: uuid.UUID
+    task_id: uuid.UUID
+    evaluation_id: uuid.UUID
+    annotator_id: uuid.UUID
+    reviewer_id: uuid.UUID
+    assigned_by_id: uuid.UUID | None
+    assignment_method: str
+    status: ReviewAssignmentStatus
+    decision: ReviewDecision | None
+    version: int = Field(validation_alias="lock_version")
+    assigned_at: datetime
+    submission_time: datetime
+    started_at: datetime | None
+    completed_at: datetime | None
+
+
+class ReviewQueueItem(ReviewAssignmentRead):
+    priority: int
+    project_name: str
+    rubric_name: str
+    rubric_version: int
+    task_external_id: str
+    annotator_username: str
+
+
+class ReviewDetail(ReviewAssignmentRead):
+    evaluation: EvaluationRead
+    comments: list[ReviewCommentRead]
+    history: list[ReviewHistoryRead]

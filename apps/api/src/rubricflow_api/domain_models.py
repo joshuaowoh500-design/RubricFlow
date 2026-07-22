@@ -35,6 +35,7 @@ class MembershipRole(StrEnum):
     OWNER = "owner"
     ADMIN = "admin"
     ANNOTATOR = "annotator"
+    REVIEWER = "reviewer"
 
 
 class ProjectStatus(StrEnum):
@@ -90,6 +91,7 @@ class TaskStatus(StrEnum):
     ASSIGNED = "assigned"
     IN_PROGRESS = "in_progress"
     AWAITING_REVIEW = "awaiting_review"
+    RETURNED = "returned"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
 
