@@ -131,7 +131,7 @@ class ProjectSettingsUpdate(StrictRequest):
     required_annotations_per_task: int = Field(ge=1)
     review_required: bool
     completion_policy: CompletionPolicy
-    rejected_evaluations_count_as_valid: bool = False
+    rejected_evaluations_count_as_valid: bool
 
 
 class ProjectResponse(BaseModel):
@@ -179,6 +179,13 @@ class RubricUpdate(StrictRequest):
         from rubricflow_api.evaluation_schemas import InstructionSnapshot
 
         return InstructionSnapshot.model_validate(value).model_dump(mode="json")
+
+    @model_validator(mode="after")
+    def reject_null_required_fields(self):
+        for field_name in ("name", "instructions"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null")
+        return self
 
 
 class RubricResponse(BaseModel):
@@ -258,6 +265,13 @@ class CriterionUpdate(StrictRequest):
     @classmethod
     def validate_options(cls, value: list[str] | None) -> list[str] | None:
         return normalize_options(value)
+
+    @model_validator(mode="after")
+    def reject_null_required_fields(self):
+        for field_name in ("name", "criterion_type", "is_required", "configuration"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null")
+        return self
 
 
 class CriterionResponse(BaseModel):

@@ -49,6 +49,29 @@ EDITABLE_STATUSES = (EvaluationStatus.DRAFT, EvaluationStatus.IN_PROGRESS)
 SNAPSHOT_SCHEMA_VERSION = 1
 
 
+def lock_assignment(db: Session, assignment_id: uuid.UUID) -> TaskAssignment:
+    assignment = db.scalar(
+        select(TaskAssignment)
+        .where(TaskAssignment.id == assignment_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if assignment is None:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    return assignment
+
+
+def require_active_assignment(db: Session, assignment_id: uuid.UUID) -> TaskAssignment:
+    assignment = lock_assignment(db, assignment_id)
+    if assignment.status not in (
+        AssignmentStatus.ASSIGNED,
+        AssignmentStatus.IN_PROGRESS,
+        AssignmentStatus.RETURNED,
+    ):
+        raise HTTPException(status_code=409, detail="Assignment is not active")
+    return assignment
+
+
 def audit_evaluation(
     db: Session,
     event_type: str,
@@ -146,6 +169,7 @@ def create_or_resume_session(
     annotator_id: uuid.UUID,
     ip_address: str | None,
 ) -> EvaluationSession:
+    assignment = lock_assignment(db, assignment.id)
     existing = db.scalar(
         select(EvaluationSession).where(
             EvaluationSession.assignment_id == assignment.id,
@@ -153,7 +177,15 @@ def create_or_resume_session(
         )
     )
     if existing is not None:
-        return existing
+        if existing.status in (EvaluationStatus.SUBMITTED, EvaluationStatus.REJECTED):
+            return existing
+        if assignment.status in (
+            AssignmentStatus.ASSIGNED,
+            AssignmentStatus.IN_PROGRESS,
+            AssignmentStatus.RETURNED,
+        ):
+            return existing
+        raise HTTPException(status_code=409, detail="Assignment cannot be evaluated")
     if assignment.status not in (
         AssignmentStatus.ASSIGNED,
         AssignmentStatus.IN_PROGRESS,
@@ -391,6 +423,7 @@ def save_responses(
     db: Session,
     *,
     evaluation: EvaluationSession,
+    assignment: TaskAssignment,
     expected_version: int,
     writes: list[CriterionResponseWrite],
     actor_id: uuid.UUID,
@@ -400,6 +433,7 @@ def save_responses(
         raise HTTPException(status_code=409, detail="Evaluation is locked")
     if expected_version != evaluation.lock_version:
         raise HTTPException(status_code=409, detail="Evaluation version conflict")
+    require_active_assignment(db, assignment.id)
     criteria = criterion_map(evaluation)
     validated: list[tuple[CriterionResponseWrite, CriterionSnapshot, dict[str, Any] | None]] = []
     for write in writes:
@@ -530,6 +564,7 @@ def submit_evaluation(
         raise HTTPException(status_code=409, detail="Evaluation is locked")
     if expected_version != evaluation.lock_version:
         raise HTTPException(status_code=409, detail="Evaluation version conflict")
+    assignment = require_active_assignment(db, assignment.id)
     responses = load_responses(db, evaluation.id)
     errors = completion_errors(evaluation, responses)
     if errors:
@@ -592,6 +627,7 @@ def reject_evaluation(
         raise HTTPException(status_code=409, detail="Evaluation is locked")
     if expected_version != evaluation.lock_version:
         raise HTTPException(status_code=409, detail="Evaluation version conflict")
+    assignment = require_active_assignment(db, assignment.id)
     rubric = RubricSnapshot.model_validate(evaluation.rubric_snapshot)
     reason = next(
         (
@@ -645,12 +681,14 @@ def reset_evaluation(
     db: Session,
     *,
     evaluation: EvaluationSession,
+    assignment: TaskAssignment,
     expected_version: int,
     actor_id: uuid.UUID,
     ip_address: str | None,
 ) -> EvaluationSession:
     if evaluation.status not in EDITABLE_STATUSES:
         raise HTTPException(status_code=409, detail="Evaluation is locked")
+    require_active_assignment(db, assignment.id)
     now = utc_now()
     claim_version(
         db,

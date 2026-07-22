@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -285,6 +286,21 @@ def test_published_rubric_and_criteria_are_immutable(client, create_user) -> Non
         json={"name": "Not allowed"},
     )
     assert updated.status_code == criterion_update.status_code == 409
+    archived = client.post(f"/admin/rubrics/{rubric['id']}/archive")
+    assert archived.status_code == 200, archived.text
+    assert (
+        client.patch(
+            f"/admin/projects/{workspace['project']['id']}/rubrics/{rubric['id']}",
+            json={"name": "Still not allowed"},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.delete(
+            f"/admin/projects/{workspace['project']['id']}/rubrics/{rubric['id']}/criteria/{criterion['id']}"
+        ).status_code
+        == 409
+    )
 
 
 def test_create_version_copies_instructions_and_criteria(client, create_user) -> None:
@@ -303,6 +319,52 @@ def test_create_version_copies_instructions_and_criteria(client, create_user) ->
     assert len(criteria) == 1
     assert criteria[0]["name"] == criterion["name"]
     assert criteria[0]["id"] != criterion["id"]
+    clone_update = client.patch(
+        f"/admin/projects/{workspace['project']['id']}/rubrics/{clone['id']}",
+        json={
+            "name": "Clone only",
+            "instructions": {"title": "Clone instructions"},
+        },
+    )
+    assert clone_update.status_code == 200, clone_update.text
+    criterion_update = client.patch(
+        f"/admin/projects/{workspace['project']['id']}/rubrics/{clone['id']}/criteria/{criteria[0]['id']}",
+        json={"name": "Clone criterion"},
+    )
+    assert criterion_update.status_code == 200, criterion_update.text
+    source = next(
+        item
+        for item in client.get(f"/admin/projects/{workspace['project']['id']}/rubrics").json()
+        if item["id"] == rubric["id"]
+    )
+    source_criteria = client.get(
+        f"/admin/projects/{workspace['project']['id']}/rubrics/{rubric['id']}/criteria"
+    ).json()
+    assert source["name"] == rubric["name"]
+    assert source["instructions"] == rubric["instructions"]
+    assert source_criteria[0]["name"] == criterion["name"]
+
+
+def test_patch_rejects_null_for_required_rubric_and_criterion_fields(client, create_user) -> None:
+    workspace = admin_project(client, create_user)
+    rubric, criterion = create_rubric(client, workspace["project"]["id"])
+    for payload in ({"name": None}, {"instructions": None}):
+        response = client.patch(
+            f"/admin/projects/{workspace['project']['id']}/rubrics/{rubric['id']}",
+            json=payload,
+        )
+        assert response.status_code == 422, response.text
+    for payload in (
+        {"name": None},
+        {"criterion_type": None},
+        {"is_required": None},
+        {"configuration": None},
+    ):
+        response = client.patch(
+            f"/admin/projects/{workspace['project']['id']}/rubrics/{rubric['id']}/criteria/{criterion['id']}",
+            json=payload,
+        )
+        assert response.status_code == 422, response.text
 
 
 def test_archived_rubric_is_not_selected_for_new_evaluation(client, create_user) -> None:
@@ -525,9 +587,60 @@ def test_project_settings_require_positive_annotation_count(client, create_user)
             "required_annotations_per_task": 0,
             "review_required": True,
             "completion_policy": "minimum_required",
+            "rejected_evaluations_count_as_valid": False,
         },
     )
     assert response.status_code == 422
+
+
+def test_project_settings_require_the_complete_setting_group(client, create_user) -> None:
+    workspace = admin_project(client, create_user)
+    response = client.patch(
+        f"/admin/projects/{workspace['project']['id']}/settings",
+        json={
+            "required_annotations_per_task": 1,
+            "review_required": True,
+            "completion_policy": "all_assigned",
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_overdue_in_progress_assignment_cannot_submit_or_resume(client, db, create_user) -> None:
+    workspace = admin_project(client, create_user)
+    rubric, criterion = create_rubric(client, workspace["project"]["id"])
+    publish(client, rubric["id"])
+    annotator = add_annotator(
+        client, create_user, workspace["organization"]["id"], suffix="overdue-active"
+    )
+    task, assignment = create_task_assignment(client, workspace["project"]["id"], annotator.id)
+    client.cookies.clear()
+    login(client, annotator.email)
+    started = client.post(f"/annotator/assignments/{assignment['id']}/evaluation")
+    assert started.status_code == 200, started.text
+    saved = client.put(
+        f"/annotator/evaluations/{started.json()['id']}/responses",
+        json={
+            "version": started.json()["version"],
+            "responses": [
+                {"criterion_id": criterion["id"], "text_value": "Complete before expiry."}
+            ],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    stored_assignment = db.get(TaskAssignment, uuid.UUID(assignment["id"]))
+    assert stored_assignment is not None
+    stored_assignment.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    db.commit()
+
+    submitted = client.post(
+        f"/annotator/evaluations/{started.json()['id']}/submit",
+        json={"version": saved.json()["version"]},
+    )
+    assert submitted.status_code == 409, submitted.text
+    assert client.post(f"/annotator/assignments/{assignment['id']}/evaluation").status_code == 409
+    assert stored_assignment.status is AssignmentStatus.EXPIRED
+    assert db.get(Task, uuid.UUID(task["id"])).status is TaskStatus.PENDING
 
 
 def test_cross_organization_admin_cannot_publish_or_version_rubric(client, create_user) -> None:

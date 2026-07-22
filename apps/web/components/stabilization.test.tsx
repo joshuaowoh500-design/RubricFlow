@@ -119,6 +119,21 @@ describe("Phase 4.5 stabilization controls", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
+  it("disables project settings while a save is in flight", async () => {
+    let resolveSave: (value: Project) => void = () => undefined;
+    const onSave = vi.fn(() => new Promise<Project>((resolve) => {
+      resolveSave = resolve;
+    }));
+    render(<ProjectCompletionSettings project={project} onSave={onSave} onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save completion settings" }));
+    expect(await screen.findByRole("button", { name: "Saving settings…" })).toBeDisabled();
+    expect(screen.getByLabelText("Completion policy")).toBeDisabled();
+    resolveSave(project);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Save completion settings" })).toBeEnabled();
+    });
+  });
+
   it("renders the awaiting-review task status", () => {
     render(<TaskStatusBadge status="awaiting_review" />);
     expect(screen.getByText("awaiting review")).toBeInTheDocument();

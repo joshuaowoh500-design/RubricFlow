@@ -22,6 +22,10 @@ Published rubrics are never edited in place. `POST /admin/rubrics/{rubric_id}/ve
 rubric's instructions and criteria into a new draft with the next project version number. It does
 not change the source version and records `rubric_version_created`.
 
+Rubric mutations lock the source rubric row so publishing cannot race a draft edit or criterion
+change. Version creation additionally locks the project row, serializing next-version allocation
+and preventing concurrent requests from selecting the same version number.
+
 An administrator cannot archive the only published rubric for a project while active
 `assigned`, `in_progress`, or `returned` assignments remain. Another published version must be
 available first. Existing evaluation sessions retain their stored rubric, task, and media
@@ -58,7 +62,7 @@ The supported policies are:
   `required_annotations_per_task`.
 - `first_valid_submission`: one valid annotation is sufficient.
 
-Administrators replace the complete setting group with
+Administrators replace the complete four-field setting group with
 `PATCH /admin/projects/{project_id}/settings`. The API validates the annotation minimum, records
 the previous and current settings in an audit event, and recalculates tasks in that project.
 
@@ -99,8 +103,16 @@ All assignment and evaluation transitions use one task lifecycle calculation:
    `assigned`.
 5. Otherwise the task is `pending`.
 
+The calculation locks the task row before reading assignments and evaluations. Concurrent
+submissions, rejections, cancellations, expirations, and settings changes therefore serialize the
+derived task-status write instead of overwriting one another with a stale result.
+
 Project-setting changes recalculate the project's tasks. The migration itself does not
 recalculate task state, so tasks already marked `completed` remain completed during upgrade.
+
+Every editable evaluation mutation rechecks assignment expiration and locks the assignment before
+writing. Once an in-progress assignment expires, its existing session remains available for
+read-only history but cannot be resumed, autosaved, reset, submitted, or rejected.
 
 The Phase Five return transition is designed now: when a reviewer returns work, the assignment
 will move to `returned`. Valid annotation counting joins through assignment status, so the prior

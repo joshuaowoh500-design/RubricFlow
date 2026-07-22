@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -24,12 +23,6 @@ ACTIVE_ASSIGNMENT_STATUSES = (
 )
 
 
-def as_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
-
-
 def recalculate_task_status(db: Session, task_id: uuid.UUID) -> None:
     """Derive task state from its project policy, assignments, and evaluations.
 
@@ -39,7 +32,15 @@ def recalculate_task_status(db: Session, task_id: uuid.UUID) -> None:
     return can move an evaluation/assignment back to an active state and this
     same calculation will reopen an awaiting-review task.
     """
-    task = db.get(Task, task_id)
+    # Serialize every derived-state write for a task. Without this lock, two
+    # annotators can submit different assignments concurrently, each observe
+    # the other's assignment as active, and leave the task incorrectly active.
+    task = db.scalar(
+        select(Task)
+        .where(Task.id == task_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if task is None or task.status is TaskStatus.CANCELLED:
         return
     project = db.get(Project, task.project_id)
@@ -108,23 +109,27 @@ def expire_overdue_assignments(
     filters = [
         TaskAssignment.annotator_id == annotator_id,
         TaskAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
-        TaskAssignment.expires_at.is_not(None),
     ]
     if assignment_id is not None:
         filters.append(TaskAssignment.id == assignment_id)
     now = utc_now()
-    candidates = list(db.scalars(select(TaskAssignment).where(*filters)))
-    expired = [
-        assignment
-        for assignment in candidates
-        if assignment.expires_at is not None and as_utc(assignment.expires_at) <= now
-    ]
+    filters.append(TaskAssignment.expires_at <= now)
+    candidates = list(
+        db.scalars(
+            select(TaskAssignment)
+            .where(*filters)
+            .order_by(TaskAssignment.id)
+            .with_for_update(of=TaskAssignment)
+            .execution_options(populate_existing=True)
+        )
+    )
+    expired = candidates
     if not expired:
         return []
     for assignment in expired:
         assignment.status = AssignmentStatus.EXPIRED
     db.flush()
-    for task_id in {assignment.task_id for assignment in expired}:
+    for task_id in sorted({assignment.task_id for assignment in expired}):
         recalculate_task_status(db, task_id)
     for assignment in expired:
         record_audit_event(
@@ -160,6 +165,9 @@ def cancel_assignments_for_removed_member(
                 TaskAssignment.annotator_id == annotator_id,
                 TaskAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
             )
+            .order_by(TaskAssignment.id)
+            .with_for_update(of=TaskAssignment)
+            .execution_options(populate_existing=True)
         )
     )
     if not assignments:
@@ -167,7 +175,7 @@ def cancel_assignments_for_removed_member(
     for assignment in assignments:
         assignment.status = AssignmentStatus.CANCELLED
     db.flush()
-    for task_id in {assignment.task_id for assignment in assignments}:
+    for task_id in sorted({assignment.task_id for assignment in assignments}):
         recalculate_task_status(db, task_id)
     for assignment in assignments:
         record_audit_event(
