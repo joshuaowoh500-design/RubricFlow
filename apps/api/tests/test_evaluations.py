@@ -154,6 +154,21 @@ def setup_evaluation_workspace(client: TestClient, create_user) -> dict:
         assert response.status_code == 201, response.text
         criteria.append(response.json())
 
+    published = client.post(f"/admin/rubrics/{rubric['id']}/publish")
+    assert published.status_code == 200, published.text
+    rubric = published.json()
+    settings = client.patch(
+        f"/admin/projects/{project['id']}/settings",
+        json={
+            "required_annotations_per_task": 1,
+            "review_required": False,
+            "completion_policy": "all_assigned",
+            "rejected_evaluations_count_as_valid": True,
+        },
+    )
+    assert settings.status_code == 200, settings.text
+    project = settings.json()
+
     task_response = client.post(
         f"/admin/projects/{project['id']}/tasks",
         json={

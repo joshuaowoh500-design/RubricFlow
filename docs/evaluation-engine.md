@@ -8,7 +8,7 @@ The new session stores schema-versioned snapshots of the task payload and metada
 
 Session states are `draft`, `in_progress`, `submitted`, and `rejected`. Autosave and reset accept only draft or in-progress sessions. Submitted and rejected are the two locked terminal states and make all Annotator mutation endpoints return a conflict. There is no separate `locked` lifecycle value because it would duplicate those terminal states. Phase Five can extend this lifecycle with an explicit return or reopen transition without replacing historical snapshots.
 
-Task status is recalculated from every assignment after assignment lifecycle changes. An in-progress assignment makes the task `in_progress`; otherwise an assigned or returned assignment makes it `assigned`. With no active assignments, the task is `completed` only when at least one evaluation is submitted or rejected, and otherwise returns to `pending`. An explicitly cancelled task is never reopened or completed by this recalculation.
+Task status is recalculated from every assignment and valid evaluation after lifecycle changes. Phase 4.5 makes that calculation project-policy-aware and introduces `awaiting_review`; see [Stabilization and completion policy](stabilization-and-completion-policy.md) for the authoritative transition rules. An explicitly cancelled task is never reopened by recalculation.
 
 ## Response storage and validation
 

@@ -145,7 +145,14 @@ def autosave_response(
     db: DbSession,
     user: AnnotatorUser,
 ) -> EvaluationRead:
-    evaluation, _, _ = owned_evaluation(db, evaluation_id, user.id)
+    evaluation, assignment, _ = owned_evaluation(db, evaluation_id, user.id)
+    expire_overdue_assignments(
+        db,
+        annotator_id=user.id,
+        assignment_id=assignment.id,
+        ip_address=client_ip(request),
+    )
+    evaluation, assignment, _ = owned_evaluation(db, evaluation_id, user.id)
     write = CriterionResponseWrite(
         criterion_id=criterion_id,
         **payload.response.model_dump(),
@@ -153,6 +160,7 @@ def autosave_response(
     evaluation = save_responses(
         db,
         evaluation=evaluation,
+        assignment=assignment,
         expected_version=payload.version,
         writes=[write],
         actor_id=user.id,
@@ -169,10 +177,18 @@ def autosave_responses(
     db: DbSession,
     user: AnnotatorUser,
 ) -> EvaluationRead:
-    evaluation, _, _ = owned_evaluation(db, evaluation_id, user.id)
+    evaluation, assignment, _ = owned_evaluation(db, evaluation_id, user.id)
+    expire_overdue_assignments(
+        db,
+        annotator_id=user.id,
+        assignment_id=assignment.id,
+        ip_address=client_ip(request),
+    )
+    evaluation, assignment, _ = owned_evaluation(db, evaluation_id, user.id)
     evaluation = save_responses(
         db,
         evaluation=evaluation,
+        assignment=assignment,
         expected_version=payload.version,
         writes=payload.responses,
         actor_id=user.id,
@@ -189,6 +205,13 @@ def submit(
     db: DbSession,
     user: AnnotatorUser,
 ) -> EvaluationRead:
+    _, assignment, _ = owned_evaluation(db, evaluation_id, user.id)
+    expire_overdue_assignments(
+        db,
+        annotator_id=user.id,
+        assignment_id=assignment.id,
+        ip_address=client_ip(request),
+    )
     evaluation, assignment, task = owned_evaluation(db, evaluation_id, user.id)
     evaluation = submit_evaluation(
         db,
@@ -210,6 +233,13 @@ def reject(
     db: DbSession,
     user: AnnotatorUser,
 ) -> EvaluationRead:
+    _, assignment, _ = owned_evaluation(db, evaluation_id, user.id)
+    expire_overdue_assignments(
+        db,
+        annotator_id=user.id,
+        assignment_id=assignment.id,
+        ip_address=client_ip(request),
+    )
     evaluation, assignment, task = owned_evaluation(db, evaluation_id, user.id)
     evaluation = reject_evaluation(
         db,
@@ -233,10 +263,18 @@ def reset(
     db: DbSession,
     user: AnnotatorUser,
 ) -> EvaluationRead:
-    evaluation, _, _ = owned_evaluation(db, evaluation_id, user.id)
+    evaluation, assignment, _ = owned_evaluation(db, evaluation_id, user.id)
+    expire_overdue_assignments(
+        db,
+        annotator_id=user.id,
+        assignment_id=assignment.id,
+        ip_address=client_ip(request),
+    )
+    evaluation, assignment, _ = owned_evaluation(db, evaluation_id, user.id)
     evaluation = reset_evaluation(
         db,
         evaluation=evaluation,
+        assignment=assignment,
         expected_version=payload.version,
         actor_id=user.id,
         ip_address=client_ip(request),

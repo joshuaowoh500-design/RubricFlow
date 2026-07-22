@@ -10,13 +10,14 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from rubricflow_api.assignment_services import recalculate_task_status
+from rubricflow_api.assignment_services import expire_locked_assignment, recalculate_task_status
 from rubricflow_api.audit import record_audit_event
 from rubricflow_api.domain_models import (
     AssignmentStatus,
     CriterionType,
     Rubric,
     RubricCriterion,
+    RubricStatus,
     Task,
     TaskAssignment,
 )
@@ -46,6 +47,42 @@ from rubricflow_api.models import utc_now
 
 EDITABLE_STATUSES = (EvaluationStatus.DRAFT, EvaluationStatus.IN_PROGRESS)
 SNAPSHOT_SCHEMA_VERSION = 1
+
+
+def lock_assignment(db: Session, assignment_id: uuid.UUID) -> TaskAssignment:
+    assignment = db.scalar(
+        select(TaskAssignment)
+        .where(TaskAssignment.id == assignment_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if assignment is None:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    return assignment
+
+
+def require_active_assignment(
+    db: Session,
+    assignment_id: uuid.UUID,
+    *,
+    actor_id: uuid.UUID,
+    ip_address: str | None,
+) -> TaskAssignment:
+    assignment = lock_assignment(db, assignment_id)
+    if expire_locked_assignment(
+        db,
+        assignment=assignment,
+        annotator_id=actor_id,
+        ip_address=ip_address,
+    ):
+        raise HTTPException(status_code=409, detail="Assignment is expired")
+    if assignment.status not in (
+        AssignmentStatus.ASSIGNED,
+        AssignmentStatus.IN_PROGRESS,
+        AssignmentStatus.RETURNED,
+    ):
+        raise HTTPException(status_code=409, detail="Assignment is not active")
+    return assignment
 
 
 def audit_evaluation(
@@ -145,6 +182,7 @@ def create_or_resume_session(
     annotator_id: uuid.UUID,
     ip_address: str | None,
 ) -> EvaluationSession:
+    assignment = lock_assignment(db, assignment.id)
     existing = db.scalar(
         select(EvaluationSession).where(
             EvaluationSession.assignment_id == assignment.id,
@@ -152,7 +190,29 @@ def create_or_resume_session(
         )
     )
     if existing is not None:
-        return existing
+        if existing.status in (EvaluationStatus.SUBMITTED, EvaluationStatus.REJECTED):
+            return existing
+        if expire_locked_assignment(
+            db,
+            assignment=assignment,
+            annotator_id=annotator_id,
+            ip_address=ip_address,
+        ):
+            raise HTTPException(status_code=409, detail="Assignment is expired")
+        if assignment.status in (
+            AssignmentStatus.ASSIGNED,
+            AssignmentStatus.IN_PROGRESS,
+            AssignmentStatus.RETURNED,
+        ):
+            return existing
+        raise HTTPException(status_code=409, detail="Assignment cannot be evaluated")
+    if expire_locked_assignment(
+        db,
+        assignment=assignment,
+        annotator_id=annotator_id,
+        ip_address=ip_address,
+    ):
+        raise HTTPException(status_code=409, detail="Assignment is expired")
     if assignment.status not in (
         AssignmentStatus.ASSIGNED,
         AssignmentStatus.IN_PROGRESS,
@@ -161,17 +221,20 @@ def create_or_resume_session(
         raise HTTPException(status_code=409, detail="Assignment cannot be evaluated")
     rubric = db.scalar(
         select(Rubric)
-        .where(Rubric.project_id == task.project_id, Rubric.is_active.is_(True))
+        .where(
+            Rubric.project_id == task.project_id,
+            Rubric.status == RubricStatus.PUBLISHED,
+        )
         .order_by(Rubric.version.desc())
         .limit(1)
     )
     if rubric is None:
-        raise HTTPException(status_code=409, detail="Project has no active rubric")
+        raise HTTPException(status_code=409, detail="Project has no published rubric")
     task_data = task_snapshot(task)
     media_data = normalized_media(task)
     rubric_data = rubric_snapshot(db, rubric)
     if not rubric_data.criteria:
-        raise HTTPException(status_code=409, detail="Active rubric has no criteria")
+        raise HTTPException(status_code=409, detail="Published rubric has no criteria")
     now = utc_now()
     evaluation = EvaluationSession(
         organization_id=task.organization_id,
@@ -387,6 +450,7 @@ def save_responses(
     db: Session,
     *,
     evaluation: EvaluationSession,
+    assignment: TaskAssignment,
     expected_version: int,
     writes: list[CriterionResponseWrite],
     actor_id: uuid.UUID,
@@ -396,6 +460,12 @@ def save_responses(
         raise HTTPException(status_code=409, detail="Evaluation is locked")
     if expected_version != evaluation.lock_version:
         raise HTTPException(status_code=409, detail="Evaluation version conflict")
+    require_active_assignment(
+        db,
+        assignment.id,
+        actor_id=actor_id,
+        ip_address=ip_address,
+    )
     criteria = criterion_map(evaluation)
     validated: list[tuple[CriterionResponseWrite, CriterionSnapshot, dict[str, Any] | None]] = []
     for write in writes:
@@ -526,6 +596,12 @@ def submit_evaluation(
         raise HTTPException(status_code=409, detail="Evaluation is locked")
     if expected_version != evaluation.lock_version:
         raise HTTPException(status_code=409, detail="Evaluation version conflict")
+    assignment = require_active_assignment(
+        db,
+        assignment.id,
+        actor_id=actor_id,
+        ip_address=ip_address,
+    )
     responses = load_responses(db, evaluation.id)
     errors = completion_errors(evaluation, responses)
     if errors:
@@ -588,6 +664,12 @@ def reject_evaluation(
         raise HTTPException(status_code=409, detail="Evaluation is locked")
     if expected_version != evaluation.lock_version:
         raise HTTPException(status_code=409, detail="Evaluation version conflict")
+    assignment = require_active_assignment(
+        db,
+        assignment.id,
+        actor_id=actor_id,
+        ip_address=ip_address,
+    )
     rubric = RubricSnapshot.model_validate(evaluation.rubric_snapshot)
     reason = next(
         (
@@ -641,12 +723,19 @@ def reset_evaluation(
     db: Session,
     *,
     evaluation: EvaluationSession,
+    assignment: TaskAssignment,
     expected_version: int,
     actor_id: uuid.UUID,
     ip_address: str | None,
 ) -> EvaluationSession:
     if evaluation.status not in EDITABLE_STATUSES:
         raise HTTPException(status_code=409, detail="Evaluation is locked")
+    require_active_assignment(
+        db,
+        assignment.id,
+        actor_id=actor_id,
+        ip_address=ip_address,
+    )
     now = utc_now()
     claim_version(
         db,

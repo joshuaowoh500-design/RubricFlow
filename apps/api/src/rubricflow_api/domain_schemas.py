@@ -10,10 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from rubricflow_api.domain_models import (
     AssignmentStatus,
     BatchStatus,
+    CompletionPolicy,
     CriterionType,
     MembershipRole,
     ProjectStatus,
     ProjectType,
+    RubricStatus,
     TaskStatus,
 )
 
@@ -125,6 +127,13 @@ class ProjectStatusUpdate(StrictRequest):
     status: ProjectStatus
 
 
+class ProjectSettingsUpdate(StrictRequest):
+    required_annotations_per_task: int = Field(ge=1)
+    review_required: bool
+    completion_policy: CompletionPolicy
+    rejected_evaluations_count_as_valid: bool
+
+
 class ProjectResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
@@ -134,6 +143,10 @@ class ProjectResponse(BaseModel):
     description: str | None
     project_type: ProjectType
     status: ProjectStatus
+    required_annotations_per_task: int
+    review_required: bool
+    completion_policy: CompletionPolicy
+    rejected_evaluations_count_as_valid: bool
     created_by_id: uuid.UUID
     created_at: datetime
     updated_at: datetime
@@ -153,6 +166,28 @@ class RubricCreate(StrictRequest):
         return InstructionSnapshot.model_validate(value).model_dump(mode="json")
 
 
+class RubricUpdate(StrictRequest):
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    description: str | None = Field(default=None, max_length=5000)
+    instructions: dict[str, Any] | None = None
+
+    @field_validator("instructions")
+    @classmethod
+    def validate_instructions(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        from rubricflow_api.evaluation_schemas import InstructionSnapshot
+
+        return InstructionSnapshot.model_validate(value).model_dump(mode="json")
+
+    @model_validator(mode="after")
+    def reject_null_required_fields(self):
+        for field_name in ("name", "instructions"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null")
+        return self
+
+
 class RubricResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
@@ -162,7 +197,7 @@ class RubricResponse(BaseModel):
     description: str | None
     instructions: dict[str, Any]
     version: int
-    is_active: bool
+    status: RubricStatus
     created_by_id: uuid.UUID
     created_at: datetime
     updated_at: datetime
@@ -230,6 +265,13 @@ class CriterionUpdate(StrictRequest):
     @classmethod
     def validate_options(cls, value: list[str] | None) -> list[str] | None:
         return normalize_options(value)
+
+    @model_validator(mode="after")
+    def reject_null_required_fields(self):
+        for field_name in ("name", "criterion_type", "is_required", "configuration"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null")
+        return self
 
 
 class CriterionResponse(BaseModel):

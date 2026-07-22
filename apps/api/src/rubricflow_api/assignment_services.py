@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from rubricflow_api.audit import record_audit_event
 from rubricflow_api.domain_models import (
     AssignmentStatus,
+    CompletionPolicy,
+    Project,
     Task,
     TaskAssignment,
     TaskStatus,
@@ -22,53 +24,123 @@ ACTIVE_ASSIGNMENT_STATUSES = (
 )
 
 
-def as_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
-
-
 def recalculate_task_status(db: Session, task_id: uuid.UUID) -> None:
-    """Derive a task lifecycle state from all of its assignments and evaluations.
+    """Derive task state from its project policy, assignments, and evaluations.
 
-    Active work always wins. A task is complete only after every assignment is
-    terminal and at least one evaluation has reached a submitted or rejected
-    outcome. Explicitly cancelled tasks are never reopened by assignment churn.
+    Explicit terminal task states always win. Once a completion policy is
+    satisfied, the task advances to review (or completion); otherwise active
+    assignment work determines whether it is assigned or in progress. A future
+    reviewer return can move an evaluation/assignment back to an active state
+    and this same calculation will reopen an awaiting-review task.
     """
-    task = db.get(Task, task_id)
-    if task is None or task.status is TaskStatus.CANCELLED:
+    # Serialize every derived-state write for a task. Without this lock, two
+    # annotators can submit different assignments concurrently, each observe
+    # the other's assignment as active, and leave the task incorrectly active.
+    task = db.scalar(
+        select(Task)
+        .where(Task.id == task_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if task is None or task.status in (TaskStatus.COMPLETED, TaskStatus.CANCELLED):
         return
-    active_statuses = set(
-        db.scalars(
-            select(TaskAssignment.status).where(
-                TaskAssignment.task_id == task_id,
-                TaskAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
+    project = db.get(Project, task.project_id)
+    if project is None:
+        return
+    assignment_statuses = list(
+        db.scalars(select(TaskAssignment.status).where(TaskAssignment.task_id == task_id))
+    )
+    active_statuses = {
+        status for status in assignment_statuses if status in ACTIVE_ASSIGNMENT_STATUSES
+    }
+
+    # Imported here to keep the assignment/domain service usable while the
+    # evaluation models are registered during application startup.
+    from rubricflow_api.evaluation_models import EvaluationSession, EvaluationStatus
+
+    valid_evaluation_statuses = [EvaluationStatus.SUBMITTED]
+    if project.rejected_evaluations_count_as_valid:
+        valid_evaluation_statuses.append(EvaluationStatus.REJECTED)
+    valid_annotation_count = (
+        db.scalar(
+            select(func.count())
+            .select_from(EvaluationSession)
+            .join(TaskAssignment, TaskAssignment.id == EvaluationSession.assignment_id)
+            .where(
+                EvaluationSession.task_id == task_id,
+                EvaluationSession.status.in_(valid_evaluation_statuses),
+                TaskAssignment.status.in_((AssignmentStatus.SUBMITTED, AssignmentStatus.APPROVED)),
             )
         )
+        or 0
     )
+    non_cancelled_statuses = [
+        status for status in assignment_statuses if status is not AssignmentStatus.CANCELLED
+    ]
+    all_assignments_terminal = bool(non_cancelled_statuses) and not any(
+        status in ACTIVE_ASSIGNMENT_STATUSES for status in non_cancelled_statuses
+    )
+    if project.completion_policy is CompletionPolicy.ALL_ASSIGNED:
+        policy_satisfied = all_assignments_terminal and valid_annotation_count >= 1
+    elif project.completion_policy is CompletionPolicy.MINIMUM_REQUIRED:
+        policy_satisfied = valid_annotation_count >= project.required_annotations_per_task
+    else:
+        policy_satisfied = valid_annotation_count >= 1
+
+    if policy_satisfied:
+        task.status = (
+            TaskStatus.AWAITING_REVIEW if project.review_required else TaskStatus.COMPLETED
+        )
+        return
     if AssignmentStatus.IN_PROGRESS in active_statuses:
         task.status = TaskStatus.IN_PROGRESS
     elif active_statuses:
         task.status = TaskStatus.ASSIGNED
     else:
-        # Imported here to keep the assignment/domain service usable while the
-        # evaluation models are registered during application startup.
-        from rubricflow_api.evaluation_models import EvaluationSession, EvaluationStatus
+        task.status = TaskStatus.PENDING
 
-        has_terminal_evaluation = (
-            db.scalar(
-                select(EvaluationSession.id)
-                .where(
-                    EvaluationSession.task_id == task_id,
-                    EvaluationSession.status.in_(
-                        (EvaluationStatus.SUBMITTED, EvaluationStatus.REJECTED)
-                    ),
-                )
-                .limit(1)
-            )
-            is not None
-        )
-        task.status = TaskStatus.COMPLETED if has_terminal_evaluation else TaskStatus.PENDING
+
+def expire_locked_assignment(
+    db: Session,
+    *,
+    assignment: TaskAssignment,
+    annotator_id: uuid.UUID,
+    ip_address: str | None,
+) -> bool:
+    """Expire an active assignment after its row has been locked.
+
+    Queue preflight expiration and a subsequent mutation use separate
+    transactions. Rechecking the deadline while the mutation owns the row lock
+    closes the boundary where an assignment could become overdue between those
+    operations.
+    """
+    if assignment.status not in ACTIVE_ASSIGNMENT_STATUSES or assignment.expires_at is None:
+        return False
+    expires_at = assignment.expires_at
+    if expires_at.tzinfo is None or expires_at.utcoffset() is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    else:
+        expires_at = expires_at.astimezone(UTC)
+    now = utc_now()
+    if expires_at > now:
+        return False
+    assignment.status = AssignmentStatus.EXPIRED
+    db.flush()
+    recalculate_task_status(db, assignment.task_id)
+    record_audit_event(
+        db,
+        "task_assignment_expired",
+        True,
+        user_id=annotator_id,
+        ip_address=ip_address,
+        details={
+            "assignment_id": str(assignment.id),
+            "task_id": str(assignment.task_id),
+            "expired_at": now.isoformat(),
+        },
+    )
+    db.commit()
+    return True
 
 
 def expire_overdue_assignments(
@@ -81,23 +153,27 @@ def expire_overdue_assignments(
     filters = [
         TaskAssignment.annotator_id == annotator_id,
         TaskAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
-        TaskAssignment.expires_at.is_not(None),
     ]
     if assignment_id is not None:
         filters.append(TaskAssignment.id == assignment_id)
     now = utc_now()
-    candidates = list(db.scalars(select(TaskAssignment).where(*filters)))
-    expired = [
-        assignment
-        for assignment in candidates
-        if assignment.expires_at is not None and as_utc(assignment.expires_at) <= now
-    ]
+    filters.append(TaskAssignment.expires_at <= now)
+    candidates = list(
+        db.scalars(
+            select(TaskAssignment)
+            .where(*filters)
+            .order_by(TaskAssignment.id)
+            .with_for_update(of=TaskAssignment)
+            .execution_options(populate_existing=True)
+        )
+    )
+    expired = candidates
     if not expired:
         return []
     for assignment in expired:
         assignment.status = AssignmentStatus.EXPIRED
     db.flush()
-    for task_id in {assignment.task_id for assignment in expired}:
+    for task_id in sorted({assignment.task_id for assignment in expired}):
         recalculate_task_status(db, task_id)
     for assignment in expired:
         record_audit_event(
@@ -133,6 +209,9 @@ def cancel_assignments_for_removed_member(
                 TaskAssignment.annotator_id == annotator_id,
                 TaskAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
             )
+            .order_by(TaskAssignment.id)
+            .with_for_update(of=TaskAssignment)
+            .execution_options(populate_existing=True)
         )
     )
     if not assignments:
@@ -140,7 +219,7 @@ def cancel_assignments_for_removed_member(
     for assignment in assignments:
         assignment.status = AssignmentStatus.CANCELLED
     db.flush()
-    for task_id in {assignment.task_id for assignment in assignments}:
+    for task_id in sorted({assignment.task_id for assignment in assignments}):
         recalculate_task_status(db, task_id)
     for assignment in assignments:
         record_audit_event(
