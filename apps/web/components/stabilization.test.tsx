@@ -84,6 +84,38 @@ describe("Phase 4.5 stabilization controls", () => {
     await waitFor(() => expect(onCreateVersion).toHaveBeenCalledOnce());
   });
 
+  it("disables lifecycle actions and shows which action is pending", async () => {
+    let resolvePublish: () => void = () => undefined;
+    const onPublish = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvePublish = resolve;
+        }),
+    );
+    lifecycle("draft", { onPublish });
+
+    fireEvent.click(screen.getByRole("button", { name: "Publish draft" }));
+
+    expect(await screen.findByRole("button", { name: "Publishing…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create new version" })).toBeDisabled();
+    resolvePublish();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Publish draft" })).toBeEnabled();
+    });
+  });
+
+  it("shows lifecycle API errors", async () => {
+    lifecycle("published", {
+      onArchive: vi.fn().mockRejectedValue(new Error("A published replacement is required.")),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Archive rubric" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "A published replacement is required.",
+    );
+  });
+
   it("marks published rubric editing as unavailable", () => {
     lifecycle("published");
     expect(screen.getByText("Editing allowed: No")).toBeInTheDocument();

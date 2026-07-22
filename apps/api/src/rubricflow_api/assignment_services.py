@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -26,11 +27,11 @@ ACTIVE_ASSIGNMENT_STATUSES = (
 def recalculate_task_status(db: Session, task_id: uuid.UUID) -> None:
     """Derive task state from its project policy, assignments, and evaluations.
 
-    Explicit cancellation always wins. Once a completion policy is satisfied,
-    the task advances to review (or completion); otherwise active assignment
-    work determines whether it is assigned or in progress. A future reviewer
-    return can move an evaluation/assignment back to an active state and this
-    same calculation will reopen an awaiting-review task.
+    Explicit terminal task states always win. Once a completion policy is
+    satisfied, the task advances to review (or completion); otherwise active
+    assignment work determines whether it is assigned or in progress. A future
+    reviewer return can move an evaluation/assignment back to an active state
+    and this same calculation will reopen an awaiting-review task.
     """
     # Serialize every derived-state write for a task. Without this lock, two
     # annotators can submit different assignments concurrently, each observe
@@ -41,7 +42,7 @@ def recalculate_task_status(db: Session, task_id: uuid.UUID) -> None:
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if task is None or task.status is TaskStatus.CANCELLED:
+    if task is None or task.status in (TaskStatus.COMPLETED, TaskStatus.CANCELLED):
         return
     project = db.get(Project, task.project_id)
     if project is None:
@@ -97,6 +98,49 @@ def recalculate_task_status(db: Session, task_id: uuid.UUID) -> None:
         task.status = TaskStatus.ASSIGNED
     else:
         task.status = TaskStatus.PENDING
+
+
+def expire_locked_assignment(
+    db: Session,
+    *,
+    assignment: TaskAssignment,
+    annotator_id: uuid.UUID,
+    ip_address: str | None,
+) -> bool:
+    """Expire an active assignment after its row has been locked.
+
+    Queue preflight expiration and a subsequent mutation use separate
+    transactions. Rechecking the deadline while the mutation owns the row lock
+    closes the boundary where an assignment could become overdue between those
+    operations.
+    """
+    if assignment.status not in ACTIVE_ASSIGNMENT_STATUSES or assignment.expires_at is None:
+        return False
+    expires_at = assignment.expires_at
+    if expires_at.tzinfo is None or expires_at.utcoffset() is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    else:
+        expires_at = expires_at.astimezone(UTC)
+    now = utc_now()
+    if expires_at > now:
+        return False
+    assignment.status = AssignmentStatus.EXPIRED
+    db.flush()
+    recalculate_task_status(db, assignment.task_id)
+    record_audit_event(
+        db,
+        "task_assignment_expired",
+        True,
+        user_id=annotator_id,
+        ip_address=ip_address,
+        details={
+            "assignment_id": str(assignment.id),
+            "task_id": str(assignment.task_id),
+            "expired_at": now.isoformat(),
+        },
+    )
+    db.commit()
+    return True
 
 
 def expire_overdue_assignments(

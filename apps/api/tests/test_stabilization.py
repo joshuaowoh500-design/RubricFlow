@@ -4,6 +4,9 @@ from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from rubricflow_api import annotator as annotator_module
+from rubricflow_api import evaluations as evaluations_module
+from rubricflow_api import workspaces as workspaces_module
 from rubricflow_api.assignment_services import recalculate_task_status
 from rubricflow_api.domain_models import (
     AssignmentStatus,
@@ -239,6 +242,7 @@ def test_publish_rejects_rubric_without_criteria_and_audits_failure(
     response = client.post(f"/admin/rubrics/{rubric['id']}/publish")
     assert response.status_code == 422
     assert "at least one criterion" in response.text
+    assert db.get(Rubric, uuid.UUID(rubric["id"])).status is RubricStatus.DRAFT
     failure = db.scalar(select(AuditLog).where(AuditLog.event_type == "rubric_publish_failed"))
     assert failure and failure.success is False
 
@@ -396,6 +400,25 @@ def test_only_published_rubric_cannot_be_archived_while_assignments_are_active(
     clone = client.post(f"/admin/rubrics/{rubric['id']}/versions").json()
     publish(client, clone["id"])
     assert client.post(f"/admin/rubrics/{rubric['id']}/archive").status_code == 200
+
+
+def test_archive_serializes_its_project_level_decision(client, create_user, monkeypatch) -> None:
+    workspace = admin_project(client, create_user)
+    rubric, _ = create_rubric(client, workspace["project"]["id"])
+    publish(client, rubric["id"])
+    locked_projects: list[uuid.UUID] = []
+    original = workspaces_module.managed_project
+
+    def observe_project_lock(db, project_id, user_id, *, for_update=False):
+        if for_update:
+            locked_projects.append(project_id)
+        return original(db, project_id, user_id, for_update=for_update)
+
+    monkeypatch.setattr(workspaces_module, "managed_project", observe_project_lock)
+    archived = client.post(f"/admin/rubrics/{rubric['id']}/archive")
+
+    assert archived.status_code == 200, archived.text
+    assert locked_projects == [uuid.UUID(workspace["project"]["id"])]
 
 
 def test_latest_published_rubric_is_snapshotted_and_snapshot_stays_stable(
@@ -579,6 +602,44 @@ def test_cancelled_task_is_never_reopened(client, db, create_user) -> None:
     assert stored.status is TaskStatus.CANCELLED
 
 
+def test_settings_change_does_not_reopen_completed_or_cancelled_tasks(
+    client, db, create_user
+) -> None:
+    workspace = admin_project(client, create_user)
+    project_id = uuid.UUID(workspace["project"]["id"])
+    organization_id = uuid.UUID(workspace["organization"]["id"])
+    completed = Task(
+        organization_id=organization_id,
+        project_id=project_id,
+        external_id="historical-completed",
+        task_type="text",
+        source_payload={"text": "Completed before the policy changed"},
+        status=TaskStatus.COMPLETED,
+        created_by_id=workspace["admin"].id,
+    )
+    cancelled = Task(
+        organization_id=organization_id,
+        project_id=project_id,
+        external_id="historical-cancelled",
+        task_type="text",
+        source_payload={"text": "Cancelled before the policy changed"},
+        status=TaskStatus.CANCELLED,
+        created_by_id=workspace["admin"].id,
+    )
+    db.add_all((completed, cancelled))
+    db.commit()
+
+    update_settings(
+        client,
+        str(project_id),
+        completion_policy="minimum_required",
+        required_annotations_per_task=2,
+    )
+
+    assert db.get(Task, completed.id).status is TaskStatus.COMPLETED
+    assert db.get(Task, cancelled.id).status is TaskStatus.CANCELLED
+
+
 def test_project_settings_require_positive_annotation_count(client, create_user) -> None:
     workspace = admin_project(client, create_user)
     response = client.patch(
@@ -606,7 +667,9 @@ def test_project_settings_require_the_complete_setting_group(client, create_user
     assert response.status_code == 422
 
 
-def test_overdue_in_progress_assignment_cannot_submit_or_resume(client, db, create_user) -> None:
+def test_overdue_in_progress_assignment_cannot_mutate_or_resume(
+    client, db, create_user, monkeypatch
+) -> None:
     workspace = admin_project(client, create_user)
     rubric, criterion = create_rubric(client, workspace["project"]["id"])
     publish(client, rubric["id"])
@@ -633,14 +696,68 @@ def test_overdue_in_progress_assignment_cannot_submit_or_resume(client, db, crea
     stored_assignment.expires_at = datetime.now(UTC) - timedelta(minutes=1)
     db.commit()
 
+    monkeypatch.setattr(
+        evaluations_module, "expire_overdue_assignments", lambda *args, **kwargs: []
+    )
+    autosaved = client.put(
+        f"/annotator/evaluations/{started.json()['id']}/responses",
+        json={
+            "version": saved.json()["version"],
+            "responses": [{"criterion_id": criterion["id"], "text_value": "Too late to change."}],
+        },
+    )
+    assert autosaved.status_code == 409, autosaved.text
     submitted = client.post(
         f"/annotator/evaluations/{started.json()['id']}/submit",
         json={"version": saved.json()["version"]},
     )
     assert submitted.status_code == 409, submitted.text
+    rejected = client.post(
+        f"/annotator/evaluations/{started.json()['id']}/reject",
+        json={"version": saved.json()["version"], "rejection_reason": "invalid_task"},
+    )
+    assert rejected.status_code == 409, rejected.text
+    reset = client.post(
+        f"/annotator/evaluations/{started.json()['id']}/reset",
+        json={"version": saved.json()["version"]},
+    )
+    assert reset.status_code == 409, reset.text
     assert client.post(f"/annotator/assignments/{assignment['id']}/evaluation").status_code == 409
     assert stored_assignment.status is AssignmentStatus.EXPIRED
     assert db.get(Task, uuid.UUID(task["id"])).status is TaskStatus.PENDING
+
+
+def test_start_rechecks_expiry_while_holding_the_assignment_lock(
+    client, db, create_user, monkeypatch
+) -> None:
+    workspace = admin_project(client, create_user)
+    annotator = add_annotator(
+        client,
+        create_user,
+        workspace["organization"]["id"],
+        suffix="start-expiry-lock",
+    )
+    task, assignment = create_task_assignment(client, workspace["project"]["id"], annotator.id)
+    stored_assignment = db.get(TaskAssignment, uuid.UUID(assignment["id"]))
+    assert stored_assignment is not None
+    stored_assignment.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db.commit()
+    client.cookies.clear()
+    login(client, annotator.email)
+    monkeypatch.setattr(annotator_module, "expire_overdue_assignments", lambda *args, **kwargs: [])
+
+    response = client.post(f"/annotator/assignments/{assignment['id']}/start")
+
+    assert response.status_code == 409, response.text
+    assert stored_assignment.status is AssignmentStatus.EXPIRED
+    assert db.get(Task, uuid.UUID(task["id"])).status is TaskStatus.PENDING
+    expiration = db.scalar(
+        select(AuditLog).where(
+            AuditLog.event_type == "task_assignment_expired",
+            AuditLog.details["assignment_id"].as_string() == assignment["id"],
+        )
+    )
+    assert expiration is not None
 
 
 def test_cross_organization_admin_cannot_publish_or_version_rubric(client, create_user) -> None:

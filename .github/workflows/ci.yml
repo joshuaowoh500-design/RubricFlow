@@ -45,8 +45,7 @@ jobs:
         run: |
           curl --fail --retry 5 --retry-delay 2 --retry-all-errors http://localhost:8000/health
           curl --fail --retry 5 --retry-delay 2 --retry-all-errors http://localhost:3000
-          docker compose exec --no-TTY api alembic downgrade base
-          docker compose exec --no-TTY api alembic upgrade head
+          sh scripts/verify-populated-phase-4-5-migration.sh
           docker compose exec --no-TTY api python -m rubricflow_api.bootstrap_admin
           curl --fail --silent --show-error --cookie-jar /tmp/rubricflow-cookies \
             --header 'Content-Type: application/json' \
@@ -81,6 +80,25 @@ jobs:
             --request POST \
             "http://localhost:8000/admin/rubrics/${rubric_id}/publish" > /tmp/published-rubric.json
           test "$(jq --raw-output .status /tmp/published-rubric.json)" = "published"
+          for request_number in 1 2; do
+            (
+              curl --silent --show-error --cookie /tmp/rubricflow-cookies \
+                --request POST --output "/tmp/rubric-version-${request_number}.json" \
+                --write-out '%{http_code}' \
+                "http://localhost:8000/admin/rubrics/${rubric_id}/versions" \
+                > "/tmp/rubric-version-${request_number}.status"
+            ) &
+          done
+          wait
+          test "$(cat /tmp/rubric-version-*.status | sort)" = "$(printf '201\n201')"
+          test "$(jq --slurp 'map(.version) | sort == [2, 3]' /tmp/rubric-version-*.json)" = "true"
+          replacement_rubric_id="$(
+            jq --raw-output 'select(.version == 2) | .id' /tmp/rubric-version-*.json
+          )"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --request POST \
+            "http://localhost:8000/admin/rubrics/${replacement_rubric_id}/publish" \
+            > /tmp/published-replacement-rubric.json
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --request PATCH --header 'Content-Type: application/json' \
             --data '{"required_annotations_per_task":1,"review_required":false,"completion_policy":"all_assigned","rejected_evaluations_count_as_valid":false}' \
@@ -115,6 +133,22 @@ jobs:
             --data "{\"annotator_id\":\"${annotator_id}\"}" \
             "http://localhost:8000/admin/tasks/${reject_task_id}/assignments" > /tmp/reject-assignment.json
           reject_assignment_id="$(jq --raw-output .id /tmp/reject-assignment.json)"
+          for archive_id in "${rubric_id}" "${replacement_rubric_id}"; do
+            (
+              curl --silent --show-error --cookie /tmp/rubricflow-cookies \
+                --request POST --output "/tmp/archive-${archive_id}.json" \
+                --write-out '%{http_code}' \
+                "http://localhost:8000/admin/rubrics/${archive_id}/archive" \
+                > "/tmp/archive-${archive_id}.status"
+            ) &
+          done
+          wait
+          test "$(cat /tmp/archive-*.status | sort)" = "$(printf '200\n409')"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            "http://localhost:8000/admin/projects/${project_id}/rubrics" \
+            > /tmp/rubrics-after-archive.json
+          test "$(jq '[.[] | select(.status == "published")] | length' \
+            /tmp/rubrics-after-archive.json)" = "1"
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --cookie-jar /tmp/rubricflow-cookies --request POST \
             http://localhost:8000/auth/logout > /dev/null

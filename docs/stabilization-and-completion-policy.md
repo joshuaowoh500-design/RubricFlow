@@ -24,7 +24,9 @@ not change the source version and records `rubric_version_created`.
 
 Rubric mutations lock the source rubric row so publishing cannot race a draft edit or criterion
 change. Version creation additionally locks the project row, serializing next-version allocation
-and preventing concurrent requests from selecting the same version number.
+and preventing concurrent requests from selecting the same version number. Archiving also locks
+the project row so concurrent archive requests cannot each remove what they observed as the other
+published version.
 
 An administrator cannot archive the only published rubric for a project while active
 `assigned`, `in_progress`, or `returned` assignments remain. Another published version must be
@@ -94,7 +96,8 @@ expired work does not become reviewable under the default configuration.
 
 All assignment and evaluation transitions use one task lifecycle calculation:
 
-1. An explicitly `cancelled` task remains cancelled.
+1. Explicitly `completed` and `cancelled` tasks remain terminal. In particular, project-setting
+   changes do not reopen historical completed work.
 2. If the completion policy is satisfied, the task becomes `awaiting_review` when
    `review_required` is true, otherwise `completed`.
 3. If the policy is not satisfied and any assignment is `in_progress`, the task is
@@ -107,12 +110,13 @@ The calculation locks the task row before reading assignments and evaluations. C
 submissions, rejections, cancellations, expirations, and settings changes therefore serialize the
 derived task-status write instead of overwriting one another with a stale result.
 
-Project-setting changes recalculate the project's tasks. The migration itself does not
-recalculate task state, so tasks already marked `completed` remain completed during upgrade.
+Project-setting changes recalculate applicable non-terminal tasks. The migration itself does not
+recalculate task state, and tasks already marked `completed` remain completed during upgrade or
+later setting changes.
 
-Every editable evaluation mutation rechecks assignment expiration and locks the assignment before
-writing. Once an in-progress assignment expires, its existing session remains available for
-read-only history but cannot be resumed, autosaved, reset, submitted, or rejected.
+Every editable evaluation mutation rechecks assignment expiration while holding the assignment
+row lock before writing. Once an in-progress assignment expires, its existing session remains
+available for read-only history but cannot be resumed, autosaved, reset, submitted, or rejected.
 
 The Phase Five return transition is designed now: when a reviewer returns work, the assignment
 will move to `returned`. Valid annotation counting joins through assignment status, so the prior

@@ -787,7 +787,9 @@ def archive_rubric(
     db: DbSession,
     admin: AdminUser,
 ) -> Rubric:
-    project, rubric = managed_rubric(db, rubric_id, admin.id, for_update=True)
+    project, _ = managed_rubric(db, rubric_id, admin.id)
+    project = managed_project(db, project.id, admin.id, for_update=True)
+    _, rubric = managed_rubric(db, rubric_id, admin.id, for_update=True)
     if rubric.status is not RubricStatus.PUBLISHED:
         raise HTTPException(status_code=409, detail="Only published rubrics may be archived")
     another_published = db.scalar(

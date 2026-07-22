@@ -8,7 +8,11 @@ from typing import Annotated, Any
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 
-from rubricflow_api.assignment_services import expire_overdue_assignments, recalculate_task_status
+from rubricflow_api.assignment_services import (
+    expire_locked_assignment,
+    expire_overdue_assignments,
+    recalculate_task_status,
+)
 from rubricflow_api.audit import record_audit_event
 from rubricflow_api.dependencies import AnnotatorUser, DbSession
 from rubricflow_api.domain_models import (
@@ -176,6 +180,13 @@ def start_assignment(
         ip_address=request.client.host if request.client else None,
     )
     assignment, task, _ = owned_assignment(db, assignment_id, user.id, for_update=True)
+    if expire_locked_assignment(
+        db,
+        assignment=assignment,
+        annotator_id=user.id,
+        ip_address=request.client.host if request.client else None,
+    ):
+        raise HTTPException(status_code=409, detail="Assignment is expired")
     if assignment.status is AssignmentStatus.IN_PROGRESS:
         return assignment
     if assignment.status not in (AssignmentStatus.ASSIGNED, AssignmentStatus.RETURNED):
