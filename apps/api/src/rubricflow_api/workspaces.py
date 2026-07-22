@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import uuid
+from copy import deepcopy
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -24,6 +25,7 @@ from rubricflow_api.domain_models import (
     ProjectStatus,
     Rubric,
     RubricCriterion,
+    RubricStatus,
     Task,
     TaskAssignment,
     TaskBatch,
@@ -47,9 +49,11 @@ from rubricflow_api.domain_schemas import (
     Page,
     ProjectCreate,
     ProjectResponse,
+    ProjectSettingsUpdate,
     ProjectStatusUpdate,
     RubricCreate,
     RubricResponse,
+    RubricUpdate,
     TaskCreate,
     TaskResponse,
     ensure_criterion_configuration,
@@ -146,6 +150,64 @@ def project_rubric(
     if rubric is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rubric not found")
     return project, rubric
+
+
+def managed_rubric(
+    db: DbSession, rubric_id: uuid.UUID, user_id: uuid.UUID
+) -> tuple[Project, Rubric]:
+    rubric = db.get(Rubric, rubric_id)
+    if rubric is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rubric not found")
+    project = managed_project(db, rubric.project_id, user_id)
+    return project, rubric
+
+
+def require_draft_rubric(rubric: Rubric) -> None:
+    if rubric.status is not RubricStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only draft rubrics may be edited",
+        )
+
+
+def rubric_publish_errors(db: DbSession, rubric: Rubric) -> list[str]:
+    from rubricflow_api.evaluation_schemas import CriterionConfiguration, InstructionSnapshot
+
+    errors: list[str] = []
+    if rubric.version < 1:
+        errors.append("Rubric version must be at least 1")
+    try:
+        InstructionSnapshot.model_validate(rubric.instructions or {})
+    except ValueError:
+        errors.append("Rubric instructions are invalid")
+    criteria = list(
+        db.scalars(
+            select(RubricCriterion)
+            .where(RubricCriterion.rubric_id == rubric.id)
+            .order_by(RubricCriterion.display_order)
+        )
+    )
+    if not criteria:
+        errors.append("Rubric must contain at least one criterion")
+        return errors
+    orders = [criterion.display_order for criterion in criteria]
+    if len(orders) != len(set(orders)):
+        errors.append("Criterion display order must be unique")
+    final_rationale_count = 0
+    for criterion in criteria:
+        try:
+            ensure_criterion_configuration(
+                criterion.criterion_type,
+                criterion.allowed_options,
+                criterion.configuration or {},
+            )
+            configured = CriterionConfiguration.model_validate(criterion.configuration or {})
+            final_rationale_count += int(configured.is_final_rationale)
+        except ValueError:
+            errors.append(f"Criterion '{criterion.name}' has invalid configuration")
+    if final_rationale_count > 1:
+        errors.append("Rubric may contain at most one final rationale criterion")
+    return errors
 
 
 def checked_batch(db: DbSession, project_id: uuid.UUID, batch_id: uuid.UUID | None) -> None:
@@ -553,6 +615,42 @@ def update_project_status(
     return project
 
 
+@router.patch("/projects/{project_id}/settings", response_model=ProjectResponse)
+def update_project_settings(
+    project_id: uuid.UUID,
+    payload: ProjectSettingsUpdate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> Project:
+    project = managed_project(db, project_id, admin.id)
+    previous = {
+        "required_annotations_per_task": project.required_annotations_per_task,
+        "review_required": project.review_required,
+        "completion_policy": project.completion_policy.value,
+        "rejected_evaluations_count_as_valid": project.rejected_evaluations_count_as_valid,
+    }
+    for key, value in payload.model_dump().items():
+        setattr(project, key, value)
+    db.flush()
+    for task_id in db.scalars(select(Task.id).where(Task.project_id == project.id)):
+        recalculate_task_status(db, task_id)
+    audit(
+        db,
+        request,
+        admin.id,
+        "project_completion_settings_changed",
+        {
+            "project_id": str(project.id),
+            "previous": previous,
+            "current": payload.model_dump(mode="json"),
+        },
+    )
+    db.commit()
+    db.refresh(project)
+    return project
+
+
 @router.post(
     "/projects/{project_id}/rubrics",
     response_model=RubricResponse,
@@ -594,6 +692,161 @@ def list_rubrics(project_id: uuid.UUID, db: DbSession, admin: AdminUser) -> list
     )
 
 
+@router.patch(
+    "/projects/{project_id}/rubrics/{rubric_id}",
+    response_model=RubricResponse,
+)
+def update_rubric(
+    project_id: uuid.UUID,
+    rubric_id: uuid.UUID,
+    payload: RubricUpdate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> Rubric:
+    _, rubric = project_rubric(db, project_id, rubric_id, admin.id)
+    require_draft_rubric(rubric)
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(rubric, key, value)
+    audit(db, request, admin.id, "rubric_updated", {"rubric_id": str(rubric.id)})
+    db.commit()
+    db.refresh(rubric)
+    return rubric
+
+
+@router.post("/rubrics/{rubric_id}/publish", response_model=RubricResponse)
+def publish_rubric(
+    rubric_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> Rubric:
+    _, rubric = managed_rubric(db, rubric_id, admin.id)
+    require_draft_rubric(rubric)
+    errors = rubric_publish_errors(db, rubric)
+    if errors:
+        record_audit_event(
+            db,
+            "rubric_publish_failed",
+            False,
+            user_id=admin.id,
+            ip_address=request.client.host if request.client else None,
+            details={"rubric_id": str(rubric.id), "errors": errors},
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=422, detail={"message": "Rubric cannot be published", "errors": errors}
+        )
+    rubric.status = RubricStatus.PUBLISHED
+    audit(db, request, admin.id, "rubric_published", {"rubric_id": str(rubric.id)})
+    db.commit()
+    db.refresh(rubric)
+    return rubric
+
+
+@router.post("/rubrics/{rubric_id}/archive", response_model=RubricResponse)
+def archive_rubric(
+    rubric_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> Rubric:
+    project, rubric = managed_rubric(db, rubric_id, admin.id)
+    if rubric.status is not RubricStatus.PUBLISHED:
+        raise HTTPException(status_code=409, detail="Only published rubrics may be archived")
+    another_published = db.scalar(
+        select(Rubric.id).where(
+            Rubric.project_id == project.id,
+            Rubric.id != rubric.id,
+            Rubric.status == RubricStatus.PUBLISHED,
+        )
+    )
+    has_active_assignments = db.scalar(
+        select(TaskAssignment.id)
+        .join(Task, Task.id == TaskAssignment.task_id)
+        .where(
+            Task.project_id == project.id,
+            TaskAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
+        )
+        .limit(1)
+    )
+    if another_published is None and has_active_assignments is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot archive the only published rubric while active assignments remain",
+        )
+    rubric.status = RubricStatus.ARCHIVED
+    audit(db, request, admin.id, "rubric_archived", {"rubric_id": str(rubric.id)})
+    db.commit()
+    db.refresh(rubric)
+    return rubric
+
+
+@router.post(
+    "/rubrics/{rubric_id}/versions",
+    response_model=RubricResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_rubric_version(
+    rubric_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> Rubric:
+    project, source = managed_rubric(db, rubric_id, admin.id)
+    latest_version = (
+        db.scalar(select(func.max(Rubric.version)).where(Rubric.project_id == project.id)) or 0
+    )
+    clone = Rubric(
+        organization_id=source.organization_id,
+        project_id=source.project_id,
+        name=source.name,
+        description=source.description,
+        instructions=deepcopy(source.instructions),
+        version=latest_version + 1,
+        status=RubricStatus.DRAFT,
+        created_by_id=admin.id,
+    )
+    db.add(clone)
+    db.flush()
+    criteria = list(
+        db.scalars(
+            select(RubricCriterion)
+            .where(RubricCriterion.rubric_id == source.id)
+            .order_by(RubricCriterion.display_order)
+        )
+    )
+    for criterion in criteria:
+        db.add(
+            RubricCriterion(
+                rubric_id=clone.id,
+                name=criterion.name,
+                description=criterion.description,
+                display_order=criterion.display_order,
+                criterion_type=criterion.criterion_type,
+                is_required=criterion.is_required,
+                minimum_score=criterion.minimum_score,
+                maximum_score=criterion.maximum_score,
+                allowed_options=deepcopy(criterion.allowed_options),
+                configuration=deepcopy(criterion.configuration),
+            )
+        )
+    audit(
+        db,
+        request,
+        admin.id,
+        "rubric_version_created",
+        {
+            "rubric_id": str(clone.id),
+            "source_rubric_id": str(source.id),
+            "version": clone.version,
+        },
+    )
+    db.commit()
+    db.refresh(clone)
+    return clone
+
+
 @router.post(
     "/projects/{project_id}/rubrics/{rubric_id}/criteria",
     response_model=CriterionResponse,
@@ -608,6 +861,7 @@ def create_criterion(
     admin: AdminUser,
 ) -> RubricCriterion:
     _, rubric = project_rubric(db, project_id, rubric_id, admin.id)
+    require_draft_rubric(rubric)
     criterion = RubricCriterion(rubric_id=rubric.id, **payload.model_dump())
     db.add(criterion)
     try:
@@ -653,7 +907,8 @@ def update_criterion(
     db: DbSession,
     admin: AdminUser,
 ) -> RubricCriterion:
-    project_rubric(db, project_id, rubric_id, admin.id)
+    _, rubric = project_rubric(db, project_id, rubric_id, admin.id)
+    require_draft_rubric(rubric)
     criterion = db.scalar(
         select(RubricCriterion).where(
             RubricCriterion.id == criterion_id, RubricCriterion.rubric_id == rubric_id
@@ -693,7 +948,8 @@ def delete_criterion(
     db: DbSession,
     admin: AdminUser,
 ) -> None:
-    project_rubric(db, project_id, rubric_id, admin.id)
+    _, rubric = project_rubric(db, project_id, rubric_id, admin.id)
+    require_draft_rubric(rubric)
     criterion = db.scalar(
         select(RubricCriterion).where(
             RubricCriterion.id == criterion_id, RubricCriterion.rubric_id == rubric_id
@@ -718,7 +974,8 @@ def reorder_criteria(
     db: DbSession,
     admin: AdminUser,
 ) -> list[RubricCriterion]:
-    project_rubric(db, project_id, rubric_id, admin.id)
+    _, rubric = project_rubric(db, project_id, rubric_id, admin.id)
+    require_draft_rubric(rubric)
     criteria = list(
         db.scalars(select(RubricCriterion).where(RubricCriterion.rubric_id == rubric_id))
     )

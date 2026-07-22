@@ -57,6 +57,18 @@ class ProjectType(StrEnum):
     PREFERENCE_EVALUATION = "preference_evaluation"
 
 
+class CompletionPolicy(StrEnum):
+    ALL_ASSIGNED = "all_assigned"
+    MINIMUM_REQUIRED = "minimum_required"
+    FIRST_VALID_SUBMISSION = "first_valid_submission"
+
+
+class RubricStatus(StrEnum):
+    DRAFT = "draft"
+    PUBLISHED = "published"
+    ARCHIVED = "archived"
+
+
 class CriterionType(StrEnum):
     NUMERIC_SCORE = "numeric_score"
     SINGLE_SELECT = "single_select"
@@ -77,6 +89,7 @@ class TaskStatus(StrEnum):
     PENDING = "pending"
     ASSIGNED = "assigned"
     IN_PROGRESS = "in_progress"
+    AWAITING_REVIEW = "awaiting_review"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
 
@@ -170,10 +183,33 @@ class Project(TimestampMixin, Base):
         nullable=False,
         index=True,
     )
+    required_annotations_per_task: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1", nullable=False
+    )
+    review_required: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true", nullable=False
+    )
+    completion_policy: Mapped[CompletionPolicy] = mapped_column(
+        Enum(
+            CompletionPolicy,
+            name="completion_policy",
+            values_callable=lambda values: [v.value for v in values],
+        ),
+        default=CompletionPolicy.ALL_ASSIGNED,
+        server_default=CompletionPolicy.ALL_ASSIGNED.value,
+        nullable=False,
+    )
+    rejected_evaluations_count_as_valid: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
     created_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     __table_args__ = (
         UniqueConstraint("organization_id", "slug", name="uq_project_org_slug"),
         UniqueConstraint("id", "organization_id", name="uq_project_id_organization"),
+        CheckConstraint(
+            "required_annotations_per_task >= 1",
+            name="ck_project_required_annotations_positive",
+        ),
     )
 
 
@@ -188,8 +224,16 @@ class Rubric(TimestampMixin, Base):
     description: Mapped[str | None] = mapped_column(Text)
     instructions: Mapped[dict[str, Any]] = mapped_column(json_type, default=dict, nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
-    is_active: Mapped[bool] = mapped_column(
-        Boolean, default=True, server_default="true", nullable=False
+    status: Mapped[RubricStatus] = mapped_column(
+        Enum(
+            RubricStatus,
+            name="rubric_status",
+            values_callable=lambda values: [v.value for v in values],
+        ),
+        default=RubricStatus.DRAFT,
+        server_default=RubricStatus.DRAFT.value,
+        index=True,
+        nullable=False,
     )
     created_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     __table_args__ = (

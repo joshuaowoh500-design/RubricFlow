@@ -25,6 +25,20 @@ def load_evaluation_migration():
     return module
 
 
+def load_stabilization_migration():
+    path = (
+        Path(__file__).parents[1]
+        / "alembic"
+        / "versions"
+        / "20260722_0004_phase_4_5_stabilization.py"
+    )
+    spec = importlib.util.spec_from_file_location("phase_four_point_five_migration", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_phase_three_migration_upgrade_and_downgrade_paths(monkeypatch) -> None:
     migration = load_migration()
     created: list[str] = []
@@ -124,3 +138,56 @@ def test_phase_four_migration_upgrade_and_downgrade_paths(monkeypatch) -> None:
     ]
     assert "ix_audit_logs_evaluation_id" in created_indexes
     assert dropped_indexes == ["ix_audit_logs_evaluation_id"]
+
+
+def test_phase_four_point_five_migration_upgrade_and_downgrade_paths(monkeypatch) -> None:
+    migration = load_stabilization_migration()
+    added_columns: list[tuple[str, str]] = []
+    dropped_columns: list[tuple[str, str]] = []
+    executed: list[str] = []
+    monkeypatch.setattr(migration.op, "get_bind", lambda: object())
+    monkeypatch.setattr(
+        migration.op,
+        "add_column",
+        lambda table, column: added_columns.append((table, column.name)),
+    )
+    monkeypatch.setattr(
+        migration.op,
+        "drop_column",
+        lambda table, column: dropped_columns.append((table, column)),
+    )
+    monkeypatch.setattr(migration.op, "create_check_constraint", lambda *args, **kwargs: None)
+    monkeypatch.setattr(migration.op, "drop_constraint", lambda *args, **kwargs: None)
+    monkeypatch.setattr(migration.op, "create_index", lambda *args, **kwargs: None)
+    monkeypatch.setattr(migration.op, "drop_index", lambda *args, **kwargs: None)
+    monkeypatch.setattr(migration.op, "execute", lambda statement: executed.append(statement))
+    for enum_type in (
+        migration.rubric_status,
+        migration.completion_policy,
+        migration.phase_four_task_status,
+    ):
+        monkeypatch.setattr(enum_type, "create", lambda *args, **kwargs: None)
+        monkeypatch.setattr(enum_type, "drop", lambda *args, **kwargs: None)
+
+    migration.upgrade()
+    migration.downgrade()
+
+    assert migration.down_revision == "20260722_0003"
+    assert added_columns == [
+        ("projects", "required_annotations_per_task"),
+        ("projects", "review_required"),
+        ("projects", "completion_policy"),
+        ("projects", "rejected_evaluations_count_as_valid"),
+        ("rubrics", "status"),
+        ("rubrics", "is_active"),
+    ]
+    assert dropped_columns == [
+        ("rubrics", "is_active"),
+        ("rubrics", "status"),
+        ("projects", "rejected_evaluations_count_as_valid"),
+        ("projects", "completion_policy"),
+        ("projects", "review_required"),
+        ("projects", "required_annotations_per_task"),
+    ]
+    assert any("is_active THEN 'published'" in statement for statement in executed)
+    assert any("task_status_phase_4_5" in statement for statement in executed)

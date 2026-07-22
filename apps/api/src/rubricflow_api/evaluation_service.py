@@ -17,6 +17,7 @@ from rubricflow_api.domain_models import (
     CriterionType,
     Rubric,
     RubricCriterion,
+    RubricStatus,
     Task,
     TaskAssignment,
 )
@@ -161,17 +162,20 @@ def create_or_resume_session(
         raise HTTPException(status_code=409, detail="Assignment cannot be evaluated")
     rubric = db.scalar(
         select(Rubric)
-        .where(Rubric.project_id == task.project_id, Rubric.is_active.is_(True))
+        .where(
+            Rubric.project_id == task.project_id,
+            Rubric.status == RubricStatus.PUBLISHED,
+        )
         .order_by(Rubric.version.desc())
         .limit(1)
     )
     if rubric is None:
-        raise HTTPException(status_code=409, detail="Project has no active rubric")
+        raise HTTPException(status_code=409, detail="Project has no published rubric")
     task_data = task_snapshot(task)
     media_data = normalized_media(task)
     rubric_data = rubric_snapshot(db, rubric)
     if not rubric_data.criteria:
-        raise HTTPException(status_code=409, detail="Active rubric has no criteria")
+        raise HTTPException(status_code=409, detail="Published rubric has no criteria")
     now = utc_now()
     evaluation = EvaluationSession(
         organization_id=task.organization_id,

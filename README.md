@@ -76,7 +76,7 @@ python -m rubricflow_api.bootstrap_admin
 
 Open <http://localhost:3000/login>. Public registration is disabled; Admins create Annotator accounts through `POST /admin/annotators`.
 
-After signing in, an Admin can create an organization at <http://localhost:3000/admin/organizations>, create its first project, define an ordered rubric, add task inventory, and assign tasks to active Annotator members. Annotators see only their own queue at <http://localhost:3000/annotator>; opening an assignment starts or resumes its snapshot-backed evaluation. Submitted and rejected results appear in the project's **Evaluations** section for read-only inspection.
+After signing in, an Admin can create an organization at <http://localhost:3000/admin/organizations>, create its first project, define and publish an ordered rubric, add task inventory, and assign tasks to active Annotator members. Annotators see only their own queue at <http://localhost:3000/annotator>; opening an assignment starts or resumes its snapshot-backed evaluation. Submitted and rejected results appear in the project's **Evaluations** section for read-only inspection.
 
 For a reusable example, configure a project using [`docs/examples/autodubbing-rubric.json`](docs/examples/autodubbing-rubric.json). The renderer does not contain autodubbing-specific field logic; every control comes from the stored rubric snapshot.
 
@@ -109,3 +109,5 @@ Authentication uses short-lived signed access tokens and rotating opaque refresh
 See [Project and assignment foundation](docs/project-foundation.md) for organization boundaries, lifecycle rules, data structures, API pagination, and deliberately deferred capabilities.
 
 See [Evaluation engine](docs/evaluation-engine.md) for snapshots, response storage, media payloads, concurrency, validation, UI architecture, security boundaries, and the Phase Five extension points.
+
+See [Phase 4.5 stabilization and completion policy](docs/stabilization-and-completion-policy.md) for rubric publishing, annotation thresholds, valid outcomes, and the `awaiting_review` transition.

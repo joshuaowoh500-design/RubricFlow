@@ -78,6 +78,15 @@ jobs:
             "http://localhost:8000/admin/projects/${project_id}/rubrics/${rubric_id}/criteria" > /tmp/criterion.json
           criterion_id="$(jq --raw-output .id /tmp/criterion.json)"
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --request POST \
+            "http://localhost:8000/admin/rubrics/${rubric_id}/publish" > /tmp/published-rubric.json
+          test "$(jq --raw-output .status /tmp/published-rubric.json)" = "published"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --request PATCH --header 'Content-Type: application/json' \
+            --data '{"required_annotations_per_task":1,"review_required":false,"completion_policy":"all_assigned","rejected_evaluations_count_as_valid":false}' \
+            "http://localhost:8000/admin/projects/${project_id}/settings" > /tmp/project-settings.json
+          test "$(jq --raw-output .completion_policy /tmp/project-settings.json)" = "all_assigned"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --header 'Content-Type: application/json' \
             --data '{"external_id":"ci-task-1","task_type":"text","source_payload":{"prompt":"Evaluate"},"metadata":{},"priority":1}' \
             "http://localhost:8000/admin/projects/${project_id}/tasks" > /tmp/task.json

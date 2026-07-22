@@ -3,12 +3,14 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from rubricflow_api.audit import record_audit_event
 from rubricflow_api.domain_models import (
     AssignmentStatus,
+    CompletionPolicy,
+    Project,
     Task,
     TaskAssignment,
     TaskStatus,
@@ -29,46 +31,71 @@ def as_utc(value: datetime) -> datetime:
 
 
 def recalculate_task_status(db: Session, task_id: uuid.UUID) -> None:
-    """Derive a task lifecycle state from all of its assignments and evaluations.
+    """Derive task state from its project policy, assignments, and evaluations.
 
-    Active work always wins. A task is complete only after every assignment is
-    terminal and at least one evaluation has reached a submitted or rejected
-    outcome. Explicitly cancelled tasks are never reopened by assignment churn.
+    Explicit cancellation always wins. Once a completion policy is satisfied,
+    the task advances to review (or completion); otherwise active assignment
+    work determines whether it is assigned or in progress. A future reviewer
+    return can move an evaluation/assignment back to an active state and this
+    same calculation will reopen an awaiting-review task.
     """
     task = db.get(Task, task_id)
     if task is None or task.status is TaskStatus.CANCELLED:
         return
-    active_statuses = set(
-        db.scalars(
-            select(TaskAssignment.status).where(
-                TaskAssignment.task_id == task_id,
-                TaskAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
+    project = db.get(Project, task.project_id)
+    if project is None:
+        return
+    assignment_statuses = list(
+        db.scalars(select(TaskAssignment.status).where(TaskAssignment.task_id == task_id))
+    )
+    active_statuses = {
+        status for status in assignment_statuses if status in ACTIVE_ASSIGNMENT_STATUSES
+    }
+
+    # Imported here to keep the assignment/domain service usable while the
+    # evaluation models are registered during application startup.
+    from rubricflow_api.evaluation_models import EvaluationSession, EvaluationStatus
+
+    valid_evaluation_statuses = [EvaluationStatus.SUBMITTED]
+    if project.rejected_evaluations_count_as_valid:
+        valid_evaluation_statuses.append(EvaluationStatus.REJECTED)
+    valid_annotation_count = (
+        db.scalar(
+            select(func.count())
+            .select_from(EvaluationSession)
+            .join(TaskAssignment, TaskAssignment.id == EvaluationSession.assignment_id)
+            .where(
+                EvaluationSession.task_id == task_id,
+                EvaluationSession.status.in_(valid_evaluation_statuses),
+                TaskAssignment.status.in_((AssignmentStatus.SUBMITTED, AssignmentStatus.APPROVED)),
             )
         )
+        or 0
     )
+    non_cancelled_statuses = [
+        status for status in assignment_statuses if status is not AssignmentStatus.CANCELLED
+    ]
+    all_assignments_terminal = bool(non_cancelled_statuses) and not any(
+        status in ACTIVE_ASSIGNMENT_STATUSES for status in non_cancelled_statuses
+    )
+    if project.completion_policy is CompletionPolicy.ALL_ASSIGNED:
+        policy_satisfied = all_assignments_terminal and valid_annotation_count >= 1
+    elif project.completion_policy is CompletionPolicy.MINIMUM_REQUIRED:
+        policy_satisfied = valid_annotation_count >= project.required_annotations_per_task
+    else:
+        policy_satisfied = valid_annotation_count >= 1
+
+    if policy_satisfied:
+        task.status = (
+            TaskStatus.AWAITING_REVIEW if project.review_required else TaskStatus.COMPLETED
+        )
+        return
     if AssignmentStatus.IN_PROGRESS in active_statuses:
         task.status = TaskStatus.IN_PROGRESS
     elif active_statuses:
         task.status = TaskStatus.ASSIGNED
     else:
-        # Imported here to keep the assignment/domain service usable while the
-        # evaluation models are registered during application startup.
-        from rubricflow_api.evaluation_models import EvaluationSession, EvaluationStatus
-
-        has_terminal_evaluation = (
-            db.scalar(
-                select(EvaluationSession.id)
-                .where(
-                    EvaluationSession.task_id == task_id,
-                    EvaluationSession.status.in_(
-                        (EvaluationStatus.SUBMITTED, EvaluationStatus.REJECTED)
-                    ),
-                )
-                .limit(1)
-            )
-            is not None
-        )
-        task.status = TaskStatus.COMPLETED if has_terminal_evaluation else TaskStatus.PENDING
+        task.status = TaskStatus.PENDING
 
 
 def expire_overdue_assignments(

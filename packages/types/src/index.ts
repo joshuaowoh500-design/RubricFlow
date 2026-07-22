@@ -33,6 +33,15 @@ export type Page<T> = {
 
 export type MembershipRole = "owner" | "admin" | "annotator";
 export type ProjectStatus = "draft" | "active" | "paused" | "completed" | "archived";
+export type CompletionPolicy = "all_assigned" | "minimum_required" | "first_valid_submission";
+export type RubricStatus = "draft" | "published" | "archived";
+export type TaskStatus =
+  | "pending"
+  | "assigned"
+  | "in_progress"
+  | "awaiting_review"
+  | "completed"
+  | "cancelled";
 export type ProjectType =
   | "text_evaluation"
   | "image_evaluation"
@@ -86,6 +95,10 @@ export type Project = {
   description: string | null;
   project_type: ProjectType;
   status: ProjectStatus;
+  required_annotations_per_task: number;
+  review_required: boolean;
+  completion_policy: CompletionPolicy;
+  rejected_evaluations_count_as_valid: boolean;
   created_by_id: string;
   created_at: string;
   updated_at: string;
@@ -99,7 +112,10 @@ export type Rubric = {
   description: string | null;
   instructions: InstructionSnapshot;
   version: number;
-  is_active: boolean;
+  status: RubricStatus;
+  created_by_id: string;
+  created_at: string;
+  updated_at: string;
 };
 
 export type RubricCriterion = {
@@ -125,7 +141,7 @@ export type Task = {
   task_type: string;
   source_payload: Record<string, unknown>;
   metadata: Record<string, unknown>;
-  status: string;
+  status: TaskStatus;
   priority: number;
   created_at: string;
 };
