@@ -1,5 +1,10 @@
 import type { AuthenticatedUser, AuthResponse, UserRole } from "@rubricflow/types";
 
+import {
+  notifySessionLogout,
+  type SessionLogoutReason,
+} from "./annotator-session";
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export class ApiError extends Error {
@@ -64,8 +69,16 @@ export function getCurrentUser(): Promise<AuthenticatedUser> {
   return request<AuthenticatedUser>("/auth/me");
 }
 
-export async function logout(): Promise<void> {
-  await request<{ message: string }>("/auth/logout", { method: "POST" }, false);
+export function continueAnnotatorSession(): Promise<{ message: string }> {
+  return request<{ message: string }>("/auth/activity", { method: "POST" });
+}
+
+export async function logout(reason: SessionLogoutReason = "manual"): Promise<void> {
+  try {
+    await request<{ message: string }>("/auth/logout", { method: "POST" }, false);
+  } finally {
+    notifySessionLogout(reason);
+  }
 }
 
 export function dashboardPathForRole(role: UserRole): "/admin" | "/annotator" | "/reviewer" {

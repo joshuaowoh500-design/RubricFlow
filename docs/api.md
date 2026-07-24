@@ -2,6 +2,13 @@
 
 All endpoints use the existing HttpOnly cookie or Bearer-token authentication. Request bodies reject unknown fields. Reviewer endpoints require a `reviewer` account and an active Reviewer membership in the review's organization.
 
+## Authentication session endpoints
+
+- `POST /auth/login` creates access and rotating refresh cookies.
+- `POST /auth/refresh` rotates the refresh token without counting background traffic as Annotator activity. It returns `401` and clears cookies when an Annotator refresh family has been inactive for ten minutes.
+- `POST /auth/activity` records meaningful activity for the authenticated Annotator refresh family. It is intentionally called only from browser user-interaction handling. Admin and Reviewer families receive `403`; an expired Annotator family receives `401`, is revoked, and has its cookies cleared.
+- `POST /auth/logout` revokes the presented refresh-token family and clears both authentication cookies.
+
 ## Reviewer accounts and organization membership
 
 - `POST /admin/reviewers` creates a Reviewer account. Body fields match Annotator creation: `email`, `username`, and `password`.

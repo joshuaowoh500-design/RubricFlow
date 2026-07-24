@@ -6,10 +6,11 @@ import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 
 import { ApiError, dashboardPathForRole, getCurrentUser } from "../lib/auth";
+import { AuthenticatedIdleSession } from "./annotator-idle-session";
 
 export function RoleGuard({ role, children }: { role: UserRole; children: ReactNode }) {
   const router = useRouter();
-  const [authorized, setAuthorized] = useState(false);
+  const [authenticatedRole, setAuthenticatedRole] = useState<UserRole | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -20,7 +21,7 @@ export function RoleGuard({ role, children }: { role: UserRole; children: ReactN
           router.replace(dashboardPathForRole(user.role));
           return;
         }
-        setAuthorized(true);
+        setAuthenticatedRole(user.role);
       })
       .catch((error: unknown) => {
         if (!active) return;
@@ -32,12 +33,17 @@ export function RoleGuard({ role, children }: { role: UserRole; children: ReactN
     };
   }, [role, router]);
 
-  if (!authorized) {
+  if (authenticatedRole === null) {
     return (
       <main className="flex min-h-screen items-center justify-center">
         <p className="text-sm text-slate-400">Checking your session…</p>
       </main>
     );
   }
-  return children;
+  return (
+    <>
+      <AuthenticatedIdleSession role={authenticatedRole} />
+      {children}
+    </>
+  );
 }

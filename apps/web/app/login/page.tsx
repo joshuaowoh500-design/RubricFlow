@@ -3,6 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useState } from "react";
 
+import { initializeIdleSession } from "../../lib/annotator-session";
 import { ApiError, dashboardPathForRole, login } from "../../lib/auth";
 
 function LoginForm() {
@@ -12,7 +13,7 @@ function LoginForm() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const expired = searchParams.get("reason") === "expired";
+  const expiredReason = searchParams.get("reason");
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -20,6 +21,7 @@ function LoginForm() {
     setError(null);
     try {
       const result = await login(email, password);
+      initializeIdleSession(result.user.role);
       router.replace(dashboardPathForRole(result.user.role));
       router.refresh();
     } catch (caught: unknown) {
@@ -40,9 +42,11 @@ function LoginForm() {
         <h1 className="mt-3 text-3xl font-bold">Sign in</h1>
         <p className="mt-2 text-sm text-slate-400">Use the account provided by your administrator.</p>
 
-        {expired && (
+        {expiredReason && (
           <p role="status" className="mt-5 rounded-md bg-amber-950 px-4 py-3 text-sm text-amber-200">
-            Your session expired. Please sign in again.
+            {expiredReason === "idle"
+              ? "Your session expired due to inactivity. Please sign in again."
+              : "Your session expired. Please sign in again."}
           </p>
         )}
         {error && (

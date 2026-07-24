@@ -208,6 +208,9 @@ def test_phase_five_migration_upgrade_and_downgrade_paths(monkeypatch) -> None:
     dropped: list[str] = []
     constraints: list[str] = []
     rebuilt: list[str] = []
+    added_columns: list[tuple[str, str]] = []
+    altered_columns: list[tuple[str, str]] = []
+    dropped_columns: list[tuple[str, str]] = []
     monkeypatch.setattr(
         migration.op,
         "create_table",
@@ -215,6 +218,21 @@ def test_phase_five_migration_upgrade_and_downgrade_paths(monkeypatch) -> None:
     )
     monkeypatch.setattr(migration.op, "create_index", lambda *args, **kwargs: None)
     monkeypatch.setattr(migration.op, "execute", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        migration.op,
+        "add_column",
+        lambda table, column: added_columns.append((table, column.name)),
+    )
+    monkeypatch.setattr(
+        migration.op,
+        "alter_column",
+        lambda table, column, **kwargs: altered_columns.append((table, column)),
+    )
+    monkeypatch.setattr(
+        migration.op,
+        "drop_column",
+        lambda table, column: dropped_columns.append((table, column)),
+    )
     monkeypatch.setattr(
         migration.op,
         "create_unique_constraint",
@@ -236,3 +254,6 @@ def test_phase_five_migration_upgrade_and_downgrade_paths(monkeypatch) -> None:
     assert dropped == list(reversed(created))
     assert constraints == ["uq_evaluation_review_context"]
     assert rebuilt == ["user_role", "membership_role", "task_status"]
+    assert added_columns == [("refresh_tokens", "last_activity_at")]
+    assert altered_columns == [("refresh_tokens", "last_activity_at")]
+    assert dropped_columns == [("refresh_tokens", "last_activity_at")]

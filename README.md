@@ -106,6 +106,8 @@ CI runs all frontend checks, backend lint and tests, real PostgreSQL migration d
 
 Authentication uses short-lived signed access tokens and rotating opaque refresh tokens. Both are sent in HttpOnly cookies by the browser client; refresh tokens are stored in PostgreSQL only as SHA-256 hashes. See [Authentication architecture](docs/authentication.md) for roles, token lifecycle, bootstrap details, environment variables, and production requirements.
 
+Authenticated Annotators receive an eight-minute inactivity warning and are logged out after ten idle minutes. The timeout is enforced by both the browser and the refresh-token family on the API; Admins, organization owners, and Reviewers retain the existing session lifecycle.
+
 See [Project and assignment foundation](docs/project-foundation.md) for organization boundaries, lifecycle rules, data structures, API pagination, and deliberately deferred capabilities.
 
 See [Evaluation engine](docs/evaluation-engine.md) for snapshots, response storage, media payloads, concurrency, validation, UI architecture, security boundaries, and the Phase Five extension points.

@@ -39,6 +39,19 @@ def upgrade() -> None:
     op.execute("ALTER TYPE user_role ADD VALUE IF NOT EXISTS 'reviewer'")
     op.execute("ALTER TYPE membership_role ADD VALUE IF NOT EXISTS 'reviewer'")
     op.execute("ALTER TYPE task_status ADD VALUE IF NOT EXISTS 'returned' AFTER 'awaiting_review'")
+    op.add_column(
+        "refresh_tokens",
+        sa.Column(
+            "last_activity_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=True,
+        ),
+    )
+    op.execute(
+        "UPDATE refresh_tokens SET last_activity_at = COALESCE(last_used_at, created_at, now())"
+    )
+    op.alter_column("refresh_tokens", "last_activity_at", nullable=False)
     op.create_unique_constraint(
         "uq_evaluation_review_context",
         "evaluation_sessions",
@@ -237,6 +250,7 @@ def downgrade() -> None:
     op.drop_table("review_comments")
     op.drop_table("review_assignments")
     op.drop_constraint("uq_evaluation_review_context", "evaluation_sessions", type_="unique")
+    op.drop_column("refresh_tokens", "last_activity_at")
 
     # Preserve identities while making them safe for the pre-Phase-Five role
     # model. Deactivation prevents a former reviewer from gaining annotator

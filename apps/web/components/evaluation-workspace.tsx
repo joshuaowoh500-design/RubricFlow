@@ -9,6 +9,10 @@ import type {
 } from "@rubricflow/types";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import {
+  IDLE_AUTOSAVE_EVENT,
+  type IdleAutosaveRequest,
+} from "../lib/annotator-session";
 import { ApiError, apiRequest } from "../lib/auth";
 import { DynamicRubricForm, emptyResponse, type EvaluationValues } from "./dynamic-rubric-form";
 import { InstructionPanel } from "./instruction-panel";
@@ -213,6 +217,15 @@ export function EvaluationWorkspace({
     window.addEventListener("beforeunload", warnBeforeLeaving);
     return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
   }, []);
+
+  useEffect(() => {
+    function prepareIdleLogout(event: Event) {
+      const request = (event as CustomEvent<IdleAutosaveRequest>).detail;
+      request.waitUntil(saveDirty());
+    }
+    window.addEventListener(IDLE_AUTOSAVE_EVENT, prepareIdleLogout);
+    return () => window.removeEventListener(IDLE_AUTOSAVE_EVENT, prepareIdleLogout);
+  }, [saveDirty]);
 
   const submitEvaluation = useCallback(async () => {
     const validationErrors = validateEvaluation(evaluationRef.current, valuesRef.current);
