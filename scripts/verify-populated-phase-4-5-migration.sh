@@ -147,9 +147,12 @@ UPDATE tasks
 SET status = 'awaiting_review'
 WHERE id = '00000000-0000-0000-0000-000000000040';
 
-INSERT INTO users (id, email, username, password_hash, role, is_active, is_verified)
+INSERT INTO users (
+  id, display_name, email, username, password_hash, role, is_active, is_verified
+)
 VALUES (
   '00000000-0000-0000-0000-000000000003',
+  'Migration Reviewer',
   'migration-reviewer@example.invalid',
   'migration-reviewer',
   'not-used',
