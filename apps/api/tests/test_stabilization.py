@@ -214,16 +214,25 @@ def test_new_rubric_defaults_to_draft_and_draft_can_be_edited(client, create_use
     assert updated.json()["name"] == "Edited quality rubric"
 
 
-def test_draft_rubric_cannot_start_evaluation(client, create_user) -> None:
+def test_draft_rubric_cannot_receive_assignments(client, create_user) -> None:
     workspace = admin_project(client, create_user)
     create_rubric(client, workspace["project"]["id"])
     annotator = add_annotator(client, create_user, workspace["organization"]["id"], suffix="draft")
-    _, assignment = create_task_assignment(client, workspace["project"]["id"], annotator.id)
-    client.cookies.clear()
-    login(client, annotator.email)
-    response = client.post(f"/annotator/assignments/{assignment['id']}/evaluation")
+    task = client.post(
+        f"/admin/projects/{workspace['project']['id']}/tasks",
+        json={
+            "external_id": "draft-rubric-task",
+            "task_type": "text",
+            "source_payload": {"prompt": "Evaluate this"},
+        },
+    )
+    assert task.status_code == 201, task.text
+    response = client.post(
+        f"/admin/tasks/{task.json()['id']}/assignments",
+        json={"annotator_id": str(annotator.id)},
+    )
     assert response.status_code == 409
-    assert response.json()["detail"] == "Project has no published rubric"
+    assert response.json()["detail"] == "Assignments require a published rubric"
 
 
 def test_valid_rubric_publishes_and_records_audit_event(client, db, create_user) -> None:
@@ -371,7 +380,7 @@ def test_patch_rejects_null_for_required_rubric_and_criterion_fields(client, cre
         assert response.status_code == 422, response.text
 
 
-def test_archived_rubric_is_not_selected_for_new_evaluation(client, create_user) -> None:
+def test_archived_rubric_cannot_receive_new_assignments(client, create_user) -> None:
     workspace = admin_project(client, create_user)
     rubric, _ = create_rubric(client, workspace["project"]["id"])
     publish(client, rubric["id"])
@@ -381,10 +390,21 @@ def test_archived_rubric_is_not_selected_for_new_evaluation(client, create_user)
     annotator = add_annotator(
         client, create_user, workspace["organization"]["id"], suffix="archived"
     )
-    _, assignment = create_task_assignment(client, workspace["project"]["id"], annotator.id)
-    client.cookies.clear()
-    login(client, annotator.email)
-    assert client.post(f"/annotator/assignments/{assignment['id']}/evaluation").status_code == 409
+    task = client.post(
+        f"/admin/projects/{workspace['project']['id']}/tasks",
+        json={
+            "external_id": "archived-rubric-task",
+            "task_type": "text",
+            "source_payload": {"prompt": "Evaluate this"},
+        },
+    )
+    assert task.status_code == 201, task.text
+    assignment = client.post(
+        f"/admin/tasks/{task.json()['id']}/assignments",
+        json={"annotator_id": str(annotator.id)},
+    )
+    assert assignment.status_code == 409
+    assert assignment.json()["detail"] == "Assignments require a published rubric"
 
 
 def test_only_published_rubric_cannot_be_archived_while_assignments_are_active(
@@ -594,6 +614,8 @@ def test_cancelled_task_is_never_reopened(client, db, create_user) -> None:
     annotator = add_annotator(
         client, create_user, workspace["organization"]["id"], suffix="cancelled"
     )
+    rubric, _ = create_rubric(client, workspace["project"]["id"])
+    publish(client, rubric["id"])
     task, _ = create_task_assignment(client, workspace["project"]["id"], annotator.id)
     stored = db.get(Task, uuid.UUID(task["id"]))
     stored.status = TaskStatus.CANCELLED
@@ -737,6 +759,8 @@ def test_start_rechecks_expiry_while_holding_the_assignment_lock(
         workspace["organization"]["id"],
         suffix="start-expiry-lock",
     )
+    rubric, _ = create_rubric(client, workspace["project"]["id"])
+    publish(client, rubric["id"])
     task, assignment = create_task_assignment(client, workspace["project"]["id"], annotator.id)
     stored_assignment = db.get(TaskAssignment, uuid.UUID(assignment["id"]))
     assert stored_assignment is not None

@@ -5,6 +5,7 @@ import { FormEvent, useState } from "react";
 
 type Props = {
   project: Project;
+  disabled?: boolean;
   onSave: (settings: {
     required_annotations_per_task: number;
     review_required: boolean;
@@ -14,7 +15,12 @@ type Props = {
   onChange: (project: Project) => void;
 };
 
-export function ProjectCompletionSettings({ project, onSave, onChange }: Props) {
+export function ProjectCompletionSettings({
+  project,
+  disabled = false,
+  onSave,
+  onChange,
+}: Props) {
   const [required, setRequired] = useState(String(project.required_annotations_per_task));
   const [reviewRequired, setReviewRequired] = useState(project.review_required);
   const [policy, setPolicy] = useState<CompletionPolicy>(project.completion_policy);
@@ -69,7 +75,7 @@ export function ProjectCompletionSettings({ project, onSave, onChange }: Props) 
         <input
           aria-label="Required annotations per task"
           className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
-          disabled={saving}
+          disabled={saving || disabled}
           min="1"
           onChange={(event) => setRequired(event.target.value)}
           type="number"
@@ -81,7 +87,7 @@ export function ProjectCompletionSettings({ project, onSave, onChange }: Props) 
         <select
           aria-label="Completion policy"
           className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
-          disabled={saving}
+          disabled={saving || disabled}
           onChange={(event) => setPolicy(event.target.value as CompletionPolicy)}
           value={policy}
         >
@@ -93,7 +99,7 @@ export function ProjectCompletionSettings({ project, onSave, onChange }: Props) 
       <label className="flex items-center gap-2 text-sm text-slate-300">
         <input
           checked={reviewRequired}
-          disabled={saving}
+          disabled={saving || disabled}
           onChange={(event) => setReviewRequired(event.target.checked)}
           type="checkbox"
         />
@@ -102,7 +108,7 @@ export function ProjectCompletionSettings({ project, onSave, onChange }: Props) 
       <label className="flex items-center gap-2 text-sm text-slate-300">
         <input
           checked={rejectedCounts}
-          disabled={saving}
+          disabled={saving || disabled}
           onChange={(event) => setRejectedCounts(event.target.checked)}
           type="checkbox"
         />
@@ -113,9 +119,13 @@ export function ProjectCompletionSettings({ project, onSave, onChange }: Props) 
       <button
         aria-busy={saving}
         className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50"
-        disabled={saving}
+        disabled={saving || disabled}
       >
-        {saving ? "Saving settings…" : "Save completion settings"}
+        {saving
+          ? "Saving settings…"
+          : disabled
+            ? "Settings locked"
+            : "Save completion settings"}
       </button>
     </form>
   );

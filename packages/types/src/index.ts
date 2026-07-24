@@ -156,6 +156,37 @@ export type Project = {
   updated_at: string;
 };
 
+export type ProjectReadinessAction =
+  | "settings"
+  | "workforce"
+  | "rubrics"
+  | "tasks"
+  | "assignments";
+
+export type ProjectReadinessItem = {
+  key: string;
+  label: string;
+  complete: boolean;
+  required: boolean;
+  detail: string;
+  action: ProjectReadinessAction;
+};
+
+export type ProjectReadiness = {
+  project_id: string;
+  status: ProjectStatus;
+  ready_to_activate: boolean;
+  blocking_reasons: string[];
+  activation_blocking_reasons: string[];
+  allowed_transitions: ProjectStatus[];
+  active_annotators: number;
+  active_reviewers: number;
+  published_rubrics: number;
+  task_count: number;
+  assignment_ready_task_count: number;
+  items: ProjectReadinessItem[];
+};
+
 export type Rubric = {
   id: string;
   organization_id: string;

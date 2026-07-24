@@ -182,6 +182,30 @@ class ProjectResponse(BaseModel):
     updated_at: datetime
 
 
+class ProjectReadinessItem(BaseModel):
+    key: str
+    label: str
+    complete: bool
+    required: bool
+    detail: str
+    action: str
+
+
+class ProjectReadinessResponse(BaseModel):
+    project_id: uuid.UUID
+    status: ProjectStatus
+    ready_to_activate: bool
+    blocking_reasons: list[str]
+    activation_blocking_reasons: list[str]
+    allowed_transitions: list[ProjectStatus]
+    active_annotators: int
+    active_reviewers: int
+    published_rubrics: int
+    task_count: int
+    assignment_ready_task_count: int
+    items: list[ProjectReadinessItem]
+
+
 class RubricCreate(StrictRequest):
     name: str = Field(min_length=2, max_length=160)
     description: str | None = Field(default=None, max_length=5000)

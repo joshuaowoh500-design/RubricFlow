@@ -30,6 +30,22 @@ Admins whose managed scope fully contains the account, which permits safe UI
 re-addition without disclosing another organization's users. See
 [Admin workforce management](workforce-management.md).
 
+## Project onboarding and readiness
+
+- `GET /admin/projects/{project_id}/readiness` returns the ordered setup
+  checklist, prerequisite counts, blocking reasons, activation-specific
+  blockers, and allowed lifecycle transitions.
+- `PATCH /admin/projects/{project_id}/status` enforces the transition matrix and
+  rejects draft activation until the readiness prerequisites are complete.
+- Assignment creation returns `409` until a published rubric exists.
+- Batch, task, assignment, and reassignment creation return `409` while a
+  project is paused, completed, or archived.
+
+Readiness is derived from current records under organization authorization; it
+does not trust or persist client-provided checklist state. Cross-organization
+project identifiers return a non-disclosing `404`. See
+[Organization and project onboarding](project-onboarding.md).
+
 ## Authentication session endpoints
 
 - `POST /auth/login` creates access and rotating refresh cookies.

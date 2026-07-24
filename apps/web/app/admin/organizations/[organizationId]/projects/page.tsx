@@ -1,7 +1,7 @@
 "use client";
 
 import type { Page, Project } from "@rubricflow/types";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -13,6 +13,7 @@ import { apiRequest } from "../../../../../lib/auth";
 
 export default function ProjectsPage() {
   const params = useParams<{ organizationId: string }>();
+  const router = useRouter();
   const organizationId = params.organizationId;
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,7 +41,13 @@ export default function ProjectsPage() {
           </div>
           <div className="mt-6">{loading ? <LoadingState /> : <ProjectList projects={projects} />}</div>
         </section>
-        <ProjectForm organizationId={organizationId} onCreated={(project) => setProjects([project, ...projects])} />
+        <ProjectForm
+          organizationId={organizationId}
+          onCreated={(project) => {
+            setProjects([project, ...projects]);
+            router.push(`/admin/projects/${project.id}`);
+          }}
+        />
       </div>
       {error ? <div className="mt-6"><ErrorState message={error} /></div> : null}
     </DashboardShell>

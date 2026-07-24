@@ -55,6 +55,7 @@ from rubricflow_api.domain_schemas import (
     ProjectMembershipCreate,
     ProjectMembershipResponse,
     ProjectMembershipRoleUpdate,
+    ProjectReadinessResponse,
     ProjectResponse,
     ProjectSettingsUpdate,
     ProjectStatusUpdate,
@@ -66,6 +67,12 @@ from rubricflow_api.domain_schemas import (
     ensure_criterion_configuration,
 )
 from rubricflow_api.models import User, UserRole
+from rubricflow_api.project_readiness import (
+    activation_blockers,
+    project_readiness,
+    require_published_rubric,
+    require_work_creation_status,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin workspaces"])
 manager_roles = (MembershipRole.OWNER, MembershipRole.ADMIN)
@@ -805,6 +812,16 @@ def get_project(project_id: uuid.UUID, db: DbSession, admin: AdminUser) -> Proje
     return managed_project(db, project_id, admin.id)
 
 
+@router.get("/projects/{project_id}/readiness", response_model=ProjectReadinessResponse)
+def get_project_readiness(project_id: uuid.UUID, db: DbSession, admin: AdminUser) -> dict[str, Any]:
+    project = managed_project(db, project_id, admin.id)
+    result = project_readiness(db, project)
+    result["allowed_transitions"] = sorted(
+        allowed_project_transitions[project.status], key=lambda item: item.value
+    )
+    return result
+
+
 @router.post(
     "/projects/{project_id}/members",
     response_model=ProjectMembershipResponse,
@@ -1024,6 +1041,16 @@ def update_project_status(
         return project
     if payload.status not in allowed_project_transitions[project.status]:
         raise HTTPException(status_code=409, detail="Invalid project status transition")
+    if payload.status is ProjectStatus.ACTIVE:
+        blockers = activation_blockers(db, project)
+        if blockers:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "Project is not ready to activate",
+                    "errors": blockers,
+                },
+            )
     previous = project.status
     project.status = payload.status
     audit(
@@ -1047,6 +1074,13 @@ def update_project_settings(
     admin: AdminUser,
 ) -> Project:
     project = managed_project(db, project_id, admin.id, for_update=True)
+    if project.status in (ProjectStatus.COMPLETED, ProjectStatus.ARCHIVED):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Project settings cannot be changed while the project is {project.status.value}"
+            ),
+        )
     previous = {
         "required_annotations_per_task": project.required_annotations_per_task,
         "review_required": project.review_required,
@@ -1454,6 +1488,7 @@ def create_batch(
     admin: AdminUser,
 ) -> TaskBatch:
     project = managed_project(db, project_id, admin.id)
+    require_work_creation_status(project)
     batch = TaskBatch(project_id=project.id, created_by_id=admin.id, **payload.model_dump())
     db.add(batch)
     db.flush()
@@ -1488,6 +1523,7 @@ def create_task(
     admin: AdminUser,
 ) -> Task:
     project = managed_project(db, project_id, admin.id)
+    require_work_creation_status(project)
     checked_batch(db, project.id, payload.batch_id)
     task = make_task(project, payload, admin.id)
     db.add(task)
@@ -1515,6 +1551,7 @@ def bulk_create_tasks(
     admin: AdminUser,
 ) -> list[Task]:
     project = managed_project(db, project_id, admin.id)
+    require_work_creation_status(project)
     if len({item.external_id for item in payload.tasks}) != len(payload.tasks):
         raise HTTPException(status_code=422, detail="external_id values must be unique")
     tasks: list[Task] = []
@@ -1603,6 +1640,11 @@ def create_assignment(
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
     manager_membership(db, task.organization_id, admin.id)
+    project = db.get(Project, task.project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    require_work_creation_status(project)
+    require_published_rubric(db, project)
     assignment = make_assignment(db, task, payload, admin.id)
     db.add(assignment)
     try:
@@ -1630,6 +1672,8 @@ def bulk_create_assignments(
     admin: AdminUser,
 ) -> list[TaskAssignment]:
     project = managed_project(db, project_id, admin.id)
+    require_work_creation_status(project)
+    require_published_rubric(db, project)
     assignments: list[TaskAssignment] = []
     seen: set[tuple[uuid.UUID, uuid.UUID]] = set()
     for item in payload.assignments:
@@ -1744,6 +1788,11 @@ def reassign_task(
     if previous is None or task is None:
         raise HTTPException(status_code=404, detail="Assignment not found")
     manager_membership(db, task.organization_id, admin.id)
+    project = db.get(Project, task.project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    require_work_creation_status(project)
+    require_published_rubric(db, project)
     previous = db.scalar(
         select(TaskAssignment)
         .where(TaskAssignment.id == assignment_id)

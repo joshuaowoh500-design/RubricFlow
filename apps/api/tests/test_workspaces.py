@@ -50,6 +50,26 @@ def create_project(client: TestClient, organization_id: str, slug: str = "qualit
     return response.json()
 
 
+def publish_minimal_rubric(client: TestClient, project_id: str) -> dict:
+    rubric = client.post(
+        f"/admin/projects/{project_id}/rubrics",
+        json={"name": "Assignment rubric", "version": 1},
+    )
+    assert rubric.status_code == 201, rubric.text
+    criterion = client.post(
+        f"/admin/projects/{project_id}/rubrics/{rubric.json()['id']}/criteria",
+        json={
+            "name": "Rationale",
+            "display_order": 0,
+            "criterion_type": "text",
+        },
+    )
+    assert criterion.status_code == 201, criterion.text
+    published = client.post(f"/admin/rubrics/{rubric.json()['id']}/publish")
+    assert published.status_code == 200, published.text
+    return published.json()
+
+
 def test_organization_project_membership_and_cross_org_isolation(client, create_user) -> None:
     first = create_user(
         email="first-admin@example.com", username="first-admin", role=UserRole.ADMIN
@@ -66,15 +86,18 @@ def test_organization_project_membership_and_cross_org_isolation(client, create_
         json={"user_id": str(annotator.id), "membership_role": "annotator"},
     )
     assert member.status_code == 201
+    not_ready = client.patch(f"/admin/projects/{project['id']}/status", json={"status": "active"})
+    assert not_ready.status_code == 409
+    assert not_ready.json()["detail"]["message"] == "Project is not ready to activate"
     assert (
         client.patch(
-            f"/admin/projects/{project['id']}/status", json={"status": "active"}
+            f"/admin/projects/{project['id']}/status", json={"status": "archived"}
         ).status_code
         == 200
     )
     assert (
         client.patch(
-            f"/admin/projects/{project['id']}/status", json={"status": "draft"}
+            f"/admin/projects/{project['id']}/status", json={"status": "active"}
         ).status_code
         == 409
     )
@@ -186,6 +209,7 @@ def test_bulk_tasks_filtering_and_duplicate_assignment_prevention(client, create
         },
     )
     assert tasks.status_code == 201, tasks.text
+    publish_minimal_rubric(client, project["id"])
     task_id = tasks.json()[0]["id"]
     assignment_payload = {"annotator_id": str(annotator.id)}
     assert (
@@ -235,6 +259,7 @@ def test_annotator_queue_is_owned_and_start_is_audited(
             "priority": 3,
         },
     ).json()
+    publish_minimal_rubric(client, project["id"])
     assert (
         client.post(
             f"/admin/tasks/{task['id']}/assignments",
@@ -365,6 +390,7 @@ def test_overdue_assignment_expires_before_queue_detail_and_start(
             "source_payload": {"prompt": "Expired"},
         },
     ).json()
+    publish_minimal_rubric(client, project["id"])
     assignment = client.post(
         f"/admin/tasks/{task['id']}/assignments",
         json={
@@ -411,6 +437,7 @@ def test_removing_annotator_cancels_active_assignments_and_revokes_access(
             "source_payload": {"prompt": "Remove"},
         },
     ).json()
+    publish_minimal_rubric(client, project["id"])
     assignment = client.post(
         f"/admin/tasks/{task['id']}/assignments",
         json={"annotator_id": str(annotator.id)},

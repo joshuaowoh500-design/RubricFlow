@@ -379,6 +379,21 @@ def test_project_membership_removal_rejects_active_work_until_account_deactivati
         },
     )
     assert task.status_code == 201
+    rubric = client.post(
+        f"/admin/projects/{project['id']}/rubrics",
+        json={"name": "Workforce rubric", "version": 1},
+    )
+    assert rubric.status_code == 201
+    criterion = client.post(
+        f"/admin/projects/{project['id']}/rubrics/{rubric.json()['id']}/criteria",
+        json={
+            "name": "Rationale",
+            "display_order": 0,
+            "criterion_type": "text",
+        },
+    )
+    assert criterion.status_code == 201
+    assert client.post(f"/admin/rubrics/{rubric.json()['id']}/publish").status_code == 200
     assert (
         client.post(
             f"/admin/tasks/{task.json()['id']}/assignments",

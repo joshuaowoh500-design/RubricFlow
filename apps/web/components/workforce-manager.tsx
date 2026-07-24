@@ -41,7 +41,13 @@ async function loadAllPages<T>(path: string): Promise<T[]> {
   return [first, ...remaining].flatMap((result) => result.items);
 }
 
-export function WorkforceManager() {
+export function WorkforceManager({
+  initialOrganizationId = "",
+  initialProjectId = "",
+}: {
+  initialOrganizationId?: string;
+  initialProjectId?: string;
+}) {
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organizationId, setOrganizationId] = useState("");
   const [projects, setProjects] = useState<Project[]>([]);
@@ -119,12 +125,16 @@ export function WorkforceManager() {
       setProjects(projectItems);
       setAvailableUsers(userItems);
       setProjectId((current) =>
-        current && !projectItems.some((project) => project.id === current) ? "" : current,
+        current && projectItems.some((project) => project.id === current)
+          ? current
+          : projectItems.some((project) => project.id === initialProjectId)
+            ? initialProjectId
+            : "",
       );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to load workforce context.");
     }
-  }, [organizationId]);
+  }, [initialProjectId, organizationId]);
 
   useEffect(() => {
     Promise.all([
@@ -134,13 +144,18 @@ export function WorkforceManager() {
       .then(([organizationItems, user]) => {
         setOrganizations(organizationItems);
         setCurrentUser(user);
-        setOrganizationId((current) => current || organizationItems[0]?.id || "");
+        setOrganizationId((current) =>
+          current ||
+          organizationItems.find((item) => item.id === initialOrganizationId)?.id ||
+          organizationItems[0]?.id ||
+          "",
+        );
       })
       .catch((cause) =>
         setError(cause instanceof Error ? cause.message : "Unable to open workforce management."),
       )
       .finally(() => setLoading(false));
-  }, []);
+  }, [initialOrganizationId]);
 
   useEffect(() => {
     if (!organizationId) return;

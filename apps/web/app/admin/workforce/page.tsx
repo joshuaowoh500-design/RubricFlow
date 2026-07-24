@@ -3,7 +3,12 @@ import Link from "next/link";
 import { DashboardShell } from "../../../components/dashboard-shell";
 import { WorkforceManager } from "../../../components/workforce-manager";
 
-export default function WorkforcePage() {
+export default async function WorkforcePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ organization_id?: string; project_id?: string }>;
+}) {
+  const query = await searchParams;
   return (
     <DashboardShell title="Workforce management">
       <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
@@ -21,7 +26,10 @@ export default function WorkforcePage() {
           Back to dashboard
         </Link>
       </div>
-      <WorkforceManager />
+      <WorkforceManager
+        initialOrganizationId={query.organization_id}
+        initialProjectId={query.project_id}
+      />
     </DashboardShell>
   );
 }

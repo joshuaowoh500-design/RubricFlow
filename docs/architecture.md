@@ -10,6 +10,15 @@ scope checks use non-disclosing responses, ownership transitions protect the
 final active Owner, and project membership removal cannot strand active work.
 See [Admin workforce management](workforce-management.md).
 
+Phase 5.5 Milestone 2 adds derived project readiness rather than a second
+mutable onboarding state. The API counts eligible project workforce, published
+rubrics, task inventory, assignment coverage, and Reviewer availability from
+the constrained domain tables. Draft activation locks the project before
+evaluating those prerequisites. Work-creation guards share one service across
+individual and bulk APIs, so paused, completed, and archived projects cannot
+accept new batches, tasks, assignments, or reassignments. See
+[Organization and project onboarding](project-onboarding.md).
+
 Review assignments duplicate the evaluation's organization, project, task, and annotator context and enforce it with a composite foreign key. A database check prevents self-review, lifecycle checks keep status/decision/timestamps coherent, and each cycle owns an immutable submitted-evaluation snapshot. One partial unique index permits only one active review assignment per evaluation, while another prevents contradictory terminal approval/rejection outcomes. Returned cycles remain available for correction history. Review decisions lock project, review, evaluation, annotation assignment, and task state in a consistent transaction; a version counter rejects stale actions. See [Reviewer workflow](reviewer-workflow.md) for the lifecycle and [API reference](api.md) for the Phase Five endpoints.
 
 Annotator sessions have an additional refresh-family inactivity boundary. Meaningful browser events call a dedicated continuation endpoint, while background API requests, token refresh, and autosave do not change the family activity timestamp. The browser warns at eight minutes and expires at ten, with cross-tab state synchronized through `BroadcastChannel`. The server independently rejects and revokes an idle Annotator refresh family at ten minutes. Eligibility comes from the authenticated database account role; Admin accounts—including organization owners—and Reviewer accounts retain the existing session lifecycle. See [Authentication architecture](authentication.md).

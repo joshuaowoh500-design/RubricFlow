@@ -39,6 +39,7 @@ export default function OrganizationsPage() {
       setName("");
       setSlug("");
       setError("");
+      router.push(`/admin/organizations/${organization.id}/projects`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to create organization.");
     }

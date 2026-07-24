@@ -166,6 +166,19 @@ describe("Phase 4.5 stabilization controls", () => {
     });
   });
 
+  it("locks settings for terminal projects", () => {
+    render(
+      <ProjectCompletionSettings
+        disabled
+        onChange={vi.fn()}
+        onSave={vi.fn()}
+        project={{ ...project, status: "completed" }}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Settings locked" })).toBeDisabled();
+    expect(screen.getByLabelText("Completion policy")).toBeDisabled();
+  });
+
   it("renders the awaiting-review task status", () => {
     render(<TaskStatusBadge status="awaiting_review" />);
     expect(screen.getByText("awaiting review")).toBeInTheDocument();

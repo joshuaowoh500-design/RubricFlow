@@ -123,6 +123,10 @@ jobs:
             "http://localhost:8000/admin/organizations/${organization_id}/members" > /dev/null
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --header 'Content-Type: application/json' \
+            --data "{\"user_id\":\"${annotator_id}\",\"project_role\":\"annotator\"}" \
+            "http://localhost:8000/admin/projects/${project_id}/members" > /dev/null
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --header 'Content-Type: application/json' \
             --data "{\"annotator_id\":\"${annotator_id}\"}" \
             "http://localhost:8000/admin/tasks/${task_id}/assignments" > /tmp/assignment.json
           assignment_id="$(jq --raw-output .id /tmp/assignment.json)"
@@ -136,6 +140,16 @@ jobs:
             --data "{\"annotator_id\":\"${annotator_id}\"}" \
             "http://localhost:8000/admin/tasks/${reject_task_id}/assignments" > /tmp/reject-assignment.json
           reject_assignment_id="$(jq --raw-output .id /tmp/reject-assignment.json)"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            "http://localhost:8000/admin/projects/${project_id}/readiness" \
+            > /tmp/project-readiness.json
+          test "$(jq --raw-output .ready_to_activate /tmp/project-readiness.json)" = "true"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --request PATCH --header 'Content-Type: application/json' \
+            --data '{"status":"active"}' \
+            "http://localhost:8000/admin/projects/${project_id}/status" \
+            > /tmp/active-project.json
+          test "$(jq --raw-output .status /tmp/active-project.json)" = "active"
           for archive_id in "${rubric_id}" "${replacement_rubric_id}"; do
             (
               curl --silent --show-error --cookie /tmp/rubricflow-cookies \
