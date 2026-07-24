@@ -19,6 +19,7 @@ def utc_now() -> datetime:
 class UserRole(StrEnum):
     ADMIN = "admin"
     ANNOTATOR = "annotator"
+    REVIEWER = "reviewer"
 
 
 class User(Base):
@@ -68,6 +69,9 @@ class RefreshToken(Base):
         DateTime(timezone=True), nullable=False, index=True
     )
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, server_default=func.now(), nullable=False
+    )
+    last_activity_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, server_default=func.now(), nullable=False
     )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)

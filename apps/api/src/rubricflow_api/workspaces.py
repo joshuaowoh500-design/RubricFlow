@@ -403,11 +403,12 @@ def add_member(
             detail="Only an organization owner may grant ownership",
         )
     user = db.get(User, payload.user_id)
-    expected_role = (
-        UserRole.ANNOTATOR
-        if payload.membership_role is MembershipRole.ANNOTATOR
-        else UserRole.ADMIN
-    )
+    expected_role = {
+        MembershipRole.ANNOTATOR: UserRole.ANNOTATOR,
+        MembershipRole.REVIEWER: UserRole.REVIEWER,
+        MembershipRole.ADMIN: UserRole.ADMIN,
+        MembershipRole.OWNER: UserRole.ADMIN,
+    }[payload.membership_role]
     if user is None or not user.is_active or user.role is not expected_role:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="User role is incompatible"
@@ -482,11 +483,14 @@ def remove_member(
 ) -> None:
     membership = manager_membership(db, organization_id, admin.id)
     target = db.scalar(
-        select(OrganizationMembership).where(
+        select(OrganizationMembership)
+        .where(
             OrganizationMembership.organization_id == organization_id,
             OrganizationMembership.user_id == user_id,
             OrganizationMembership.is_active.is_(True),
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
@@ -519,6 +523,16 @@ def remove_member(
             db,
             organization_id=organization_id,
             annotator_id=target.user_id,
+            actor_id=admin.id,
+            ip_address=request.client.host if request.client else None,
+        )
+    elif target.membership_role is MembershipRole.REVIEWER:
+        from rubricflow_api.review_service import cancel_reviews_for_removed_member
+
+        cancel_reviews_for_removed_member(
+            db,
+            organization_id=organization_id,
+            reviewer_id=target.user_id,
             actor_id=admin.id,
             ip_address=request.client.host if request.client else None,
         )
@@ -667,6 +681,15 @@ def update_project_settings(
     for key, value in payload.model_dump().items():
         setattr(project, key, value)
     db.flush()
+    if previous["review_required"] and not project.review_required:
+        from rubricflow_api.review_service import cancel_reviews_for_disabled_project
+
+        cancel_reviews_for_disabled_project(
+            db,
+            project_id=project.id,
+            actor_id=admin.id,
+            ip_address=request.client.host if request.client else None,
+        )
     for task_id in db.scalars(
         select(Task.id).where(Task.project_id == project.id).order_by(Task.id)
     ):

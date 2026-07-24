@@ -67,6 +67,14 @@ class EvaluationSession(TimestampMixin, Base):
 
     __table_args__ = (
         UniqueConstraint("assignment_id", name="uq_evaluation_assignment"),
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            "project_id",
+            "task_id",
+            "annotator_id",
+            name="uq_evaluation_review_context",
+        ),
         CheckConstraint("rubric_version >= 1", name="ck_evaluation_rubric_version"),
         CheckConstraint(
             "snapshot_schema_version >= 1", name="ck_evaluation_snapshot_schema_version"

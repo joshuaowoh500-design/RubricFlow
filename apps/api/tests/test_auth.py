@@ -1,5 +1,6 @@
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -80,13 +81,135 @@ def test_revoked_token_rejected(client: TestClient, db: Session, create_user) ->
     raw_refresh = client.cookies.get("refresh_token")
     token = db.scalar(select(RefreshToken))
     assert token is not None
-    from datetime import datetime
-
     token.revoked_at = datetime.now(UTC)
     db.commit()
     client.cookies.set("refresh_token", raw_refresh)
 
     assert client.post("/auth/refresh").status_code == 401
+
+
+def test_annotator_activity_updates_idle_clock(
+    client: TestClient, db: Session, create_user
+) -> None:
+    create_user(email="person@example.com", username="person")
+    assert login(client, "person@example.com").status_code == 200
+    token = db.scalar(select(RefreshToken))
+    assert token is not None
+    prior_activity = datetime.now(UTC) - timedelta(minutes=9)
+    token.last_activity_at = prior_activity
+    db.commit()
+
+    response = client.post("/auth/activity")
+
+    assert response.status_code == 200
+    db.refresh(token)
+    assert token.last_activity_at.replace(tzinfo=UTC) > prior_activity
+
+
+def test_annotator_activity_tolerates_concurrent_refresh_rotation(
+    client: TestClient, db: Session, create_user
+) -> None:
+    create_user(email="person@example.com", username="person")
+    assert login(client, "person@example.com").status_code == 200
+    first_refresh = client.cookies.get("refresh_token")
+    assert first_refresh
+    assert client.post("/auth/refresh").status_code == 200
+    replacement_refresh = client.cookies.get("refresh_token")
+    assert replacement_refresh and replacement_refresh != first_refresh
+
+    client.cookies.set("refresh_token", first_refresh)
+    response = client.post("/auth/activity")
+
+    assert response.status_code == 200
+    active_tokens = db.scalars(select(RefreshToken).where(RefreshToken.revoked_at.is_(None))).all()
+    assert len(active_tokens) == 1
+    client.cookies.set("refresh_token", replacement_refresh)
+
+
+def test_background_requests_and_refresh_do_not_extend_annotator_activity(
+    client: TestClient, db: Session, create_user
+) -> None:
+    create_user(email="person@example.com", username="person")
+    assert login(client, "person@example.com").status_code == 200
+    token = db.scalar(select(RefreshToken))
+    assert token is not None
+    prior_activity = datetime.now(UTC) - timedelta(minutes=5)
+    token.last_activity_at = prior_activity
+    db.commit()
+
+    assert client.get("/auth/me").status_code == 200
+    db.refresh(token)
+    assert token.last_activity_at.replace(tzinfo=UTC) == prior_activity
+
+    assert client.post("/auth/refresh").status_code == 200
+    active_token = db.scalar(select(RefreshToken).where(RefreshToken.revoked_at.is_(None)))
+    assert active_token is not None
+    assert active_token.last_activity_at.replace(tzinfo=UTC) == prior_activity
+
+
+def test_annotator_refresh_after_idle_timeout_revokes_family_and_clears_cookies(
+    client: TestClient, db: Session, create_user
+) -> None:
+    annotator = create_user(email="person@example.com", username="person")
+    assert login(client, annotator.email).status_code == 200
+    assert client.post("/auth/refresh").status_code == 200
+    raw_refresh = client.cookies.get("refresh_token")
+    tokens_before_expiry = db.scalars(select(RefreshToken)).all()
+    token = next(stored for stored in tokens_before_expiry if stored.revoked_at is None)
+    assert raw_refresh and len(tokens_before_expiry) == 2
+    token.last_activity_at = datetime.now(UTC) - timedelta(minutes=11)
+    db.commit()
+
+    response = client.post("/auth/refresh")
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Session expired due to inactivity"
+    assert client.cookies.get("access_token") is None
+    assert client.cookies.get("refresh_token") is None
+    tokens = db.scalars(select(RefreshToken).where(RefreshToken.family_id == token.family_id)).all()
+    assert tokens and all(stored.revoked_at is not None for stored in tokens)
+    audit = db.scalar(select(AuditLog).where(AuditLog.event_type == "annotator_idle_timeout"))
+    assert audit is not None and audit.user_id == annotator.id
+
+    client.cookies.set("refresh_token", raw_refresh)
+    assert client.post("/auth/refresh").status_code == 401
+
+
+def test_annotator_activity_after_idle_timeout_revokes_token_family(
+    client: TestClient, db: Session, create_user
+) -> None:
+    create_user(email="person@example.com", username="person")
+    assert login(client, "person@example.com").status_code == 200
+    token = db.scalar(select(RefreshToken))
+    assert token is not None
+    token.last_activity_at = datetime.now(UTC) - timedelta(minutes=11)
+    db.commit()
+
+    response = client.post("/auth/activity")
+
+    assert response.status_code == 401
+    db.refresh(token)
+    assert token.revoked_at is not None
+    assert client.cookies.get("refresh_token") is None
+
+
+@pytest.mark.parametrize("role", [UserRole.ADMIN, UserRole.REVIEWER])
+def test_non_annotator_refresh_lifecycle_has_no_idle_timeout(
+    client: TestClient, db: Session, create_user, role: UserRole
+) -> None:
+    user = create_user(
+        email=f"{role.value}@example.com",
+        username=role.value,
+        role=role,
+    )
+    assert login(client, user.email).status_code == 200
+    token = db.scalar(select(RefreshToken))
+    assert token is not None
+    token.last_activity_at = datetime.now(UTC) - timedelta(days=1)
+    db.commit()
+
+    assert client.post("/auth/refresh").status_code == 200
+    assert client.post("/auth/activity").status_code == 403
 
 
 def test_logout_revokes_refresh_token(client: TestClient, db: Session, create_user) -> None:
@@ -171,6 +294,16 @@ def test_admin_deactivates_account_and_event_is_audited(
     assert login(client, annotator.email).status_code == 200
     client.cookies.clear()
     assert login(client, admin.email).status_code == 200
+    organization = client.post(
+        "/admin/organizations",
+        json={"name": "Account lifecycle", "slug": "account-lifecycle"},
+    )
+    assert organization.status_code == 201
+    membership = client.post(
+        f"/admin/organizations/{organization.json()['id']}/members",
+        json={"user_id": str(annotator.id), "membership_role": "annotator"},
+    )
+    assert membership.status_code == 201
 
     response = client.patch(f"/admin/users/{annotator.id}/status", json={"is_active": False})
 

@@ -39,6 +39,15 @@ def load_stabilization_migration():
     return module
 
 
+def load_reviewer_migration():
+    path = Path(__file__).parents[1] / "alembic" / "versions" / "20260722_0005_reviewer_workflow.py"
+    spec = importlib.util.spec_from_file_location("phase_five_migration", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_phase_three_migration_upgrade_and_downgrade_paths(monkeypatch) -> None:
     migration = load_migration()
     created: list[str] = []
@@ -191,3 +200,60 @@ def test_phase_four_point_five_migration_upgrade_and_downgrade_paths(monkeypatch
     ]
     assert any("'published'::rubric_status" in statement for statement in executed)
     assert any("task_status_phase_4_5" in statement for statement in executed)
+
+
+def test_phase_five_migration_upgrade_and_downgrade_paths(monkeypatch) -> None:
+    migration = load_reviewer_migration()
+    created: list[str] = []
+    dropped: list[str] = []
+    constraints: list[str] = []
+    rebuilt: list[str] = []
+    added_columns: list[tuple[str, str]] = []
+    altered_columns: list[tuple[str, str]] = []
+    dropped_columns: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        migration.op,
+        "create_table",
+        lambda name, *columns, **kwargs: created.append(name),
+    )
+    monkeypatch.setattr(migration.op, "create_index", lambda *args, **kwargs: None)
+    monkeypatch.setattr(migration.op, "execute", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        migration.op,
+        "add_column",
+        lambda table, column: added_columns.append((table, column.name)),
+    )
+    monkeypatch.setattr(
+        migration.op,
+        "alter_column",
+        lambda table, column, **kwargs: altered_columns.append((table, column)),
+    )
+    monkeypatch.setattr(
+        migration.op,
+        "drop_column",
+        lambda table, column: dropped_columns.append((table, column)),
+    )
+    monkeypatch.setattr(
+        migration.op,
+        "create_unique_constraint",
+        lambda name, *args, **kwargs: constraints.append(name),
+    )
+    monkeypatch.setattr(migration.op, "drop_constraint", lambda *args, **kwargs: None)
+    monkeypatch.setattr(migration.op, "drop_table", lambda name: dropped.append(name))
+    monkeypatch.setattr(
+        migration,
+        "_rebuild_enum",
+        lambda name, *args, **kwargs: rebuilt.append(name),
+    )
+
+    migration.upgrade()
+    migration.downgrade()
+
+    assert migration.down_revision == "20260722_0004"
+    assert created == ["review_assignments", "review_comments", "review_history"]
+    assert dropped == list(reversed(created))
+    assert constraints == ["uq_evaluation_review_context"]
+    assert rebuilt == ["user_role", "membership_role", "task_status"]
+    assert added_columns == [("refresh_tokens", "last_activity_at")]
+    assert altered_columns == [("refresh_tokens", "last_activity_at")]
+    assert dropped_columns == [("refresh_tokens", "last_activity_at")]

@@ -203,6 +203,13 @@ class RejectionRead(BaseModel):
     created_at: datetime
 
 
+class ReviewFeedbackRead(BaseModel):
+    id: uuid.UUID
+    criterion_id: uuid.UUID | None
+    comment: str
+    created_at: datetime
+
+
 class EvaluationRead(BaseModel):
     id: uuid.UUID
     organization_id: uuid.UUID
@@ -226,6 +233,7 @@ class EvaluationRead(BaseModel):
     rubric: RubricSnapshot
     responses: list[EvaluationResponseRead]
     rejection: RejectionRead | None = None
+    review_feedback: list[ReviewFeedbackRead] = Field(default_factory=list)
 
 
 class VersionedAction(StrictModel):

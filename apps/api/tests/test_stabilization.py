@@ -586,7 +586,7 @@ def test_returned_assignment_design_reopens_awaiting_review_task(client, db, cre
     stored_assignment.status = AssignmentStatus.RETURNED
     db.flush()
     recalculate_task_status(db, stored_task.id)
-    assert stored_task.status is TaskStatus.ASSIGNED
+    assert stored_task.status is TaskStatus.RETURNED
 
 
 def test_cancelled_task_is_never_reopened(client, db, create_user) -> None:

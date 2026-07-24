@@ -2,10 +2,11 @@
 
 ## Account and role model
 
-RubricFlow has no public registration endpoint. The initial Admin is created with the idempotent bootstrap command, and authenticated Admins can create Annotator accounts. The strict roles are:
+RubricFlow has no public registration endpoint. The initial Admin is created with the idempotent bootstrap command, and authenticated Admins can create Annotator and Reviewer accounts. The strict account roles are:
 
-- `admin`: creates and activates or deactivates Annotator accounts and accesses only Admin routes.
+- `admin`: manages accounts and workspaces and accesses only Admin routes. Organization Owner and Admin membership are both held by an authenticated Admin account.
 - `annotator`: accesses only Annotator routes.
+- `reviewer`: accesses only Reviewer routes.
 
 The API checks the current database record on every authenticated request. Disabling an account therefore blocks an otherwise unexpired access token. Password hashes and refresh-token hashes are never included in response schemas.
 
@@ -13,7 +14,17 @@ The API checks the current database record on every authenticated request. Disab
 
 Successful login creates a short-lived JWT access token and a cryptographically random opaque refresh token. Browser clients receive both as HttpOnly, SameSite=Lax cookies. The frontend keeps no token in local storage.
 
-Refresh rotates the opaque token on every use. The previous token is revoked and linked to its replacement. Reuse of a revoked token is treated as theft and revokes every active token in the same family. Logout revokes the presented refresh token and removes both cookies. Access tokens are not server-side session records and remain usable until their short expiry unless the account is disabled.
+Refresh rotates the opaque token on every use. The previous token is revoked and linked to its replacement. Reuse of a revoked token is treated as theft and revokes every active token in the same family. Logout revokes the refresh-token family and removes both cookies. Access tokens are not server-side session records and remain usable until their short expiry unless the account is disabled.
+
+## Annotator inactivity enforcement
+
+Only an authenticated account whose database role is `annotator` has an inactivity limit. The browser records keyboard, click, touch, form, throttled mouse/scroll, and route-navigation activity. At eight idle minutes it presents a blocking, focus-managed warning with a live two-minute countdown. At ten minutes it gives a pending evaluation autosave a bounded opportunity to finish, logs out, clears the session cookies, and redirects to login with an inactivity explanation.
+
+The browser sends meaningful activity to `POST /auth/activity`. Background API traffic, token refresh, polling, and evaluation autosave never call this endpoint and therefore do not extend inactivity. Clicking **Stay signed in** calls the same server continuation endpoint and resets the browser clock only after success.
+
+PostgreSQL stores `last_activity_at` on the rotating refresh-token family. Rotation copies this timestamp without advancing it. An Annotator refresh or continuation at or after ten idle minutes revokes every active token in the family, clears both cookies, returns `401`, and writes an `annotator_idle_timeout` audit event. Admin, Organization Owner/Admin membership, and Reviewer sessions retain the ordinary refresh-token lifetime.
+
+Annotator tabs synchronize activity, warning state, successful continuation, and logout through `BroadcastChannel`. The shared last-activity timestamp also allows a newly opened tab to join the current idle window. Browser local storage contains only this timestamp, never an access token, refresh token, or user data.
 
 ## Admin bootstrap
 
@@ -41,7 +52,7 @@ Remove the bootstrap password from the runtime environment after the initial acc
 
 ## Audit events
 
-The API records successful and failed logins, refreshes, refresh-token reuse, logout, Annotator creation, and account activation/deactivation. Audit rows contain actor/subject identifiers where applicable, event outcome, timestamp, and client IP. They never contain passwords, JWTs, raw refresh tokens, or token hashes.
+The API records successful and failed logins, refreshes, refresh-token reuse, Annotator idle expiry, logout, worker creation, and account activation/deactivation. Audit rows contain actor/subject identifiers where applicable, event outcome, timestamp, and client IP. They never contain passwords, JWTs, raw refresh tokens, or token hashes.
 
 ## Production security requirements
 

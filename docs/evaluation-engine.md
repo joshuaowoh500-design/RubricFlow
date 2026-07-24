@@ -6,7 +6,7 @@ Opening an owned assignment calls `POST /annotator/assignments/{assignment_id}/e
 
 The new session stores schema-versioned snapshots of the task payload and metadata, normalized media configuration, rubric identity and version, instructions, rejection reasons, and every ordered criterion. Evaluation reads and validation use these snapshots rather than mutable live rubric rows. Later rubric or task edits therefore cannot reinterpret work already in progress.
 
-Session states are `draft`, `in_progress`, `submitted`, and `rejected`. Autosave and reset accept only draft or in-progress sessions. Submitted and rejected are the two locked terminal states and make all Annotator mutation endpoints return a conflict. There is no separate `locked` lifecycle value because it would duplicate those terminal states. Phase Five can extend this lifecycle with an explicit return or reopen transition without replacing historical snapshots.
+Session states are `draft`, `in_progress`, `submitted`, and `rejected`. Autosave and reset accept only draft or in-progress sessions. Submitted and rejected are the two locked terminal states and make all Annotator mutation endpoints return a conflict. There is no separate `locked` lifecycle value because it would duplicate those terminal states. Phase Five returns an evaluation to `in_progress`, preserves its responses, exposes immutable reviewer feedback, and requires a new submission without replacing historical review records.
 
 Task status is recalculated from every assignment and valid evaluation after lifecycle changes. Phase 4.5 makes that calculation project-policy-aware and introduces `awaiting_review`; see [Stabilization and completion policy](stabilization-and-completion-policy.md) for the authoritative transition rules. An explicitly cancelled task is never reopened by recalculation.
 
@@ -93,4 +93,4 @@ Composite foreign keys bind a session to matching organization, project, task, a
 
 `GET /admin/projects/{project_id}/evaluations` provides pagination and filters for status, Annotator, task, batch, completion dates, and submitted/rejected outcome. `GET /admin/evaluations/{evaluation_id}` returns snapshots, responses, rejection data, timestamps, and an audit summary. The Admin project page lists these results and opens a read-only detail route at `/admin/evaluations/{evaluation_id}`.
 
-Phase Five may add reviewer assignment, approval, return, adjudication, and reopening. Those actions must create their own audit events, retain the original snapshots and Annotator response history, and use explicit state transitions. No reviewer mutation is implemented in Phase Four.
+Phase Five adds reviewer assignment, approval, rejection, correction returns, and reopening. Those actions create their own audit events and immutable history, retain the original snapshots and Annotator responses, and use explicit state transitions. See [Reviewer workflow](reviewer-workflow.md).

@@ -9,6 +9,10 @@ import type {
 } from "@rubricflow/types";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import {
+  IDLE_AUTOSAVE_EVENT,
+  type IdleAutosaveRequest,
+} from "../lib/annotator-session";
 import { ApiError, apiRequest } from "../lib/auth";
 import { DynamicRubricForm, emptyResponse, type EvaluationValues } from "./dynamic-rubric-form";
 import { InstructionPanel } from "./instruction-panel";
@@ -78,6 +82,20 @@ function validateEvaluation(evaluation: Evaluation, values: EvaluationValues): R
     if (error) errors[criterion.id] = error;
   });
   return errors;
+}
+
+function ReviewFeedback({ evaluation }: { evaluation: Evaluation }) {
+  if (!evaluation.review_feedback?.length) return null;
+  const criteria = new Map(evaluation.rubric.criteria.map((criterion) => [criterion.id, criterion.name]));
+  return (
+    <section className="rounded-xl border border-amber-800 bg-amber-950/30 p-4" aria-label="Reviewer feedback">
+      <h3 className="font-semibold text-amber-100">Returned by reviewer</h3>
+      <p className="mt-1 text-sm text-amber-200/80">Address this feedback, then submit the evaluation again.</p>
+      <ul className="mt-3 space-y-2 text-sm text-slate-200">
+        {evaluation.review_feedback.map((feedback) => <li className="rounded-lg bg-slate-950/50 p-3" key={feedback.id}><span className="text-xs font-semibold uppercase text-amber-300">{feedback.criterion_id ? criteria.get(feedback.criterion_id) || "Criterion" : "Overall"}</span><p className="mt-1">{feedback.comment}</p></li>)}
+      </ul>
+    </section>
+  );
 }
 
 export function EvaluationWorkspace({
@@ -199,6 +217,15 @@ export function EvaluationWorkspace({
     window.addEventListener("beforeunload", warnBeforeLeaving);
     return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
   }, []);
+
+  useEffect(() => {
+    function prepareIdleLogout(event: Event) {
+      const request = (event as CustomEvent<IdleAutosaveRequest>).detail;
+      request.waitUntil(saveDirty());
+    }
+    window.addEventListener(IDLE_AUTOSAVE_EVENT, prepareIdleLogout);
+    return () => window.removeEventListener(IDLE_AUTOSAVE_EVENT, prepareIdleLogout);
+  }, [saveDirty]);
 
   const submitEvaluation = useCallback(async () => {
     const validationErrors = validateEvaluation(evaluationRef.current, valuesRef.current);
@@ -359,6 +386,7 @@ export function EvaluationWorkspace({
             ) : null}
           </header>
           <InstructionPanel instructions={evaluation.rubric.instructions} rubricId={evaluation.rubric.id} />
+          <ReviewFeedback evaluation={evaluation} />
           {message ? <p className="rounded-lg border border-slate-700 bg-slate-900 p-3 text-sm" role="status">{message}</p> : null}
           {Object.keys(errors).length ? (
             <div className="rounded-lg border border-rose-900 bg-rose-950/30 p-4 text-sm text-rose-200" role="alert">
@@ -438,7 +466,11 @@ export function EvaluationWorkspace({
   );
 }
 
-export function ReadOnlyEvaluationDetail({ evaluation }: { evaluation: AdminEvaluationDetail }) {
+export function ReadOnlyEvaluationDetail({
+  evaluation,
+}: {
+  evaluation: Evaluation & { audit_events?: AdminEvaluationDetail["audit_events"] };
+}) {
   const values = valuesFromEvaluation(evaluation);
   return (
     <div className="space-y-6">
@@ -458,6 +490,7 @@ export function ReadOnlyEvaluationDetail({ evaluation }: { evaluation: AdminEval
         <MediaViewer media={evaluation.media} />
         <div className="space-y-5">
           <InstructionPanel instructions={evaluation.rubric.instructions} rubricId={evaluation.rubric.id} />
+          <ReviewFeedback evaluation={evaluation} />
           {evaluation.rejection ? (
             <section className="rounded-xl border border-rose-900 bg-rose-950/30 p-4">
               <h3 className="font-semibold">Rejection</h3>
@@ -471,7 +504,7 @@ export function ReadOnlyEvaluationDetail({ evaluation }: { evaluation: AdminEval
       <section>
         <h3 className="font-semibold">Audit history</h3>
         <ol className="mt-3 space-y-2 text-sm text-slate-300">
-          {evaluation.audit_events.map((event, index) => (
+          {(evaluation.audit_events || []).map((event, index) => (
             <li className="rounded-lg border border-slate-800 p-3" key={`${event.event_type}-${index}`}>
               {event.event_type.replaceAll("_", " ")} · {new Date(event.created_at).toLocaleString()}
             </li>

@@ -5,16 +5,19 @@ import LoginPage from "./page";
 
 const replace = vi.fn();
 const refresh = vi.fn();
+let searchParams = new URLSearchParams();
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace, refresh }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => searchParams,
 }));
 
 afterEach(() => {
   vi.restoreAllMocks();
   replace.mockReset();
   refresh.mockReset();
+  searchParams = new URLSearchParams();
+  localStorage.clear();
 });
 
 describe("LoginPage", () => {
@@ -59,5 +62,43 @@ describe("LoginPage", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Invalid email or password");
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("initializes annotator idle tracking after login", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          access_token: "not-stored-by-the-client",
+          token_type: "bearer",
+          expires_in: 900,
+          user: { role: "annotator" },
+        }),
+      }),
+    );
+    render(<LoginPage />);
+
+    fireEvent.change(screen.getByLabelText("Email"), {
+      target: { value: "annotator@example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "SecurePassword1!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/annotator"));
+    expect(localStorage.getItem("rubricflow:annotator:last-activity")).not.toBeNull();
+  });
+
+  it("explains an inactivity expiry", () => {
+    searchParams = new URLSearchParams("reason=idle");
+
+    render(<LoginPage />);
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Your session expired due to inactivity",
+    );
   });
 });

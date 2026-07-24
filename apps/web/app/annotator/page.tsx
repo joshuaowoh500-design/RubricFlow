@@ -23,7 +23,7 @@ export default function AnnotatorDashboard() {
   return (
     <DashboardShell title="Annotator task queue">
       <h2 className="text-2xl font-semibold">Assigned work</h2>
-      <p className="mt-2 text-slate-400">Open a task to review its source data. Evaluation submission is intentionally not available yet.</p>
+      <p className="mt-2 text-slate-400">Open a task to evaluate its source data. Returned work includes reviewer feedback and must be resubmitted after correction.</p>
       <div className="mt-6">{loading ? <LoadingState /> : <TaskQueue assignments={assignments} />}</div>
       {error ? <div className="mt-6"><ErrorState message={error} /></div> : null}
     </DashboardShell>

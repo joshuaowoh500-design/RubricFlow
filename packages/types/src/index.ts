@@ -2,7 +2,7 @@ export type HealthResponse = {
   status: "ok";
 };
 
-export type UserRole = "admin" | "annotator";
+export type UserRole = "admin" | "annotator" | "reviewer";
 
 export type AuthenticatedUser = {
   id: string;
@@ -31,7 +31,7 @@ export type Page<T> = {
   pages: number;
 };
 
-export type MembershipRole = "owner" | "admin" | "annotator";
+export type MembershipRole = "owner" | "admin" | "annotator" | "reviewer";
 export type ProjectStatus = "draft" | "active" | "paused" | "completed" | "archived";
 export type CompletionPolicy = "all_assigned" | "minimum_required" | "first_valid_submission";
 export type RubricStatus = "draft" | "published" | "archived";
@@ -40,6 +40,7 @@ export type TaskStatus =
   | "assigned"
   | "in_progress"
   | "awaiting_review"
+  | "returned"
   | "completed"
   | "cancelled";
 export type ProjectType =
@@ -298,6 +299,12 @@ export type Evaluation = {
   rubric: RubricSnapshot;
   responses: EvaluationResponse[];
   rejection: EvaluationRejection | null;
+  review_feedback?: Array<{
+    id: string;
+    criterion_id: string | null;
+    comment: string;
+    created_at: string;
+  }>;
 };
 
 export type EvaluationNavigation = {
@@ -324,4 +331,59 @@ export type AdminEvaluationDetail = Evaluation & {
     created_at: string;
     user_id: string | null;
   }>;
+};
+
+export type ReviewAssignmentStatus = "assigned" | "in_progress" | "completed" | "cancelled";
+export type ReviewDecision = "approved" | "rejected" | "returned";
+
+export type ReviewAssignment = {
+  id: string;
+  organization_id: string;
+  project_id: string;
+  task_id: string;
+  evaluation_id: string;
+  annotator_id: string;
+  reviewer_id: string;
+  assigned_by_id: string | null;
+  assignment_method: "manual" | "automatic";
+  status: ReviewAssignmentStatus;
+  decision: ReviewDecision | null;
+  version: number;
+  assigned_at: string;
+  submission_time: string;
+  started_at: string | null;
+  completed_at: string | null;
+};
+
+export type ReviewQueueItem = ReviewAssignment & {
+  priority: number;
+  project_name: string;
+  rubric_name: string;
+  rubric_version: number;
+  task_external_id: string;
+  annotator_username: string;
+};
+
+export type ReviewComment = {
+  id: string;
+  author_id: string;
+  criterion_id: string | null;
+  comment: string;
+  created_at: string;
+};
+
+export type ReviewHistoryEntry = {
+  id: string;
+  reviewer_id: string;
+  action: string;
+  previous_status: string | null;
+  new_status: string;
+  comments_snapshot: { comments?: Array<{ criterion_id: string | null; comment: string }> };
+  created_at: string;
+};
+
+export type ReviewDetail = ReviewAssignment & {
+  evaluation: Evaluation;
+  comments: ReviewComment[];
+  history: ReviewHistoryEntry[];
 };

@@ -146,6 +146,74 @@ END $$;
 UPDATE tasks
 SET status = 'awaiting_review'
 WHERE id = '00000000-0000-0000-0000-000000000040';
+
+INSERT INTO users (id, email, username, password_hash, role, is_active, is_verified)
+VALUES (
+  '00000000-0000-0000-0000-000000000003',
+  'migration-reviewer@example.invalid',
+  'migration-reviewer',
+  'not-used',
+  'reviewer',
+  true,
+  true
+);
+
+INSERT INTO organization_memberships (
+  id, organization_id, user_id, membership_role, is_active
+)
+VALUES (
+  '00000000-0000-0000-0000-000000000070',
+  '00000000-0000-0000-0000-000000000010',
+  '00000000-0000-0000-0000-000000000003',
+  'reviewer',
+  true
+);
+
+INSERT INTO review_assignments (
+  id, organization_id, project_id, task_id, evaluation_id, annotator_id,
+  reviewer_id, assigned_by_id, assignment_method, status, lock_version,
+  evaluation_snapshot, submission_time, started_at
+)
+VALUES (
+  '00000000-0000-0000-0000-000000000080',
+  '00000000-0000-0000-0000-000000000010',
+  '00000000-0000-0000-0000-000000000020',
+  '00000000-0000-0000-0000-000000000040',
+  '00000000-0000-0000-0000-000000000060',
+  '00000000-0000-0000-0000-000000000002',
+  '00000000-0000-0000-0000-000000000003',
+  '00000000-0000-0000-0000-000000000001',
+  'manual',
+  'in_progress',
+  1,
+  '{"marker":"review-submission-snapshot"}'::jsonb,
+  now(),
+  now()
+);
+
+INSERT INTO review_comments (
+  id, review_assignment_id, author_id, comment
+)
+VALUES (
+  '00000000-0000-0000-0000-000000000081',
+  '00000000-0000-0000-0000-000000000080',
+  '00000000-0000-0000-0000-000000000003',
+  'Preserve this until the Phase Five downgrade.'
+);
+
+INSERT INTO review_history (
+  id, review_assignment_id, reviewer_id, action, previous_status, new_status,
+  comments_snapshot
+)
+VALUES (
+  '00000000-0000-0000-0000-000000000082',
+  '00000000-0000-0000-0000-000000000080',
+  '00000000-0000-0000-0000-000000000003',
+  'started',
+  'assigned',
+  'in_progress',
+  '{"comments":[]}'::jsonb
+);
 SQL
 
 docker compose exec --no-TTY api alembic downgrade 20260722_0003
@@ -177,6 +245,35 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM pg_type WHERE typname IN ('rubric_status', 'completion_policy')) THEN
     RAISE EXCEPTION 'Phase 4.5 enum types remained after downgrade';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM users
+    WHERE id = '00000000-0000-0000-0000-000000000003'
+      AND role::text = 'annotator'
+      AND NOT is_active
+  ) THEN
+    RAISE EXCEPTION 'reviewer identity was not preserved safely during downgrade';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM organization_memberships
+    WHERE id = '00000000-0000-0000-0000-000000000070'
+      AND membership_role::text = 'annotator'
+      AND NOT is_active
+  ) THEN
+    RAISE EXCEPTION 'reviewer membership was not preserved safely during downgrade';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_type enum_type
+    JOIN pg_enum enum_value ON enum_value.enumtypid = enum_type.oid
+    WHERE enum_type.typname IN ('user_role', 'membership_role')
+      AND enum_value.enumlabel = 'reviewer'
+  ) THEN
+    RAISE EXCEPTION 'reviewer enum value remained after downgrade';
+  END IF;
+  IF to_regclass('public.review_assignments') IS NOT NULL
+      OR to_regclass('public.review_comments') IS NOT NULL
+      OR to_regclass('public.review_history') IS NOT NULL THEN
+    RAISE EXCEPTION 'Phase Five review tables remained after downgrade';
   END IF;
 END $$;
 SQL

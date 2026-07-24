@@ -56,6 +56,9 @@ jobs:
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --cookie-jar /tmp/rubricflow-cookies --request POST \
             http://localhost:8000/auth/refresh > /dev/null
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --cookie /tmp/rubricflow-cookies --request POST \
+            http://localhost:8000/auth/activity)" = "403"
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --header 'Content-Type: application/json' \
             --data '{"name":"CI Organization","slug":"ci-organization"}' \
@@ -149,6 +152,14 @@ jobs:
             > /tmp/rubrics-after-archive.json
           test "$(jq '[.[] | select(.status == "published")] | length' \
             /tmp/rubrics-after-archive.json)" = "1"
+          active_rubric_id="$(
+            jq --raw-output '.[] | select(.status == "published") | .id' \
+              /tmp/rubrics-after-archive.json
+          )"
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            "http://localhost:8000/admin/projects/${project_id}/rubrics/${active_rubric_id}/criteria" \
+            > /tmp/active-criteria.json
+          criterion_id="$(jq --raw-output '.[0].id' /tmp/active-criteria.json)"
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --cookie-jar /tmp/rubricflow-cookies --request POST \
             http://localhost:8000/auth/logout > /dev/null
@@ -161,6 +172,8 @@ jobs:
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --request POST \
             "http://localhost:8000/annotator/assignments/${assignment_id}/evaluation" > /tmp/evaluation.json
+          curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
+            --request POST http://localhost:8000/auth/activity > /dev/null
           evaluation_id="$(jq --raw-output .id /tmp/evaluation.json)"
           curl --fail --silent --show-error --cookie /tmp/rubricflow-cookies \
             --request PUT --header 'Content-Type: application/json' \
@@ -181,6 +194,24 @@ jobs:
             --data '{"version":0,"rejection_reason":"invalid_media"}' \
             "http://localhost:8000/annotator/evaluations/${reject_evaluation_id}/reject" > /tmp/rejected-evaluation.json
           test "$(jq --raw-output .status /tmp/rejected-evaluation.json)" = "rejected"
+          docker compose exec --no-TTY db psql -U rubricflow -d rubricflow \
+            -v ON_ERROR_STOP=1 \
+            -c "UPDATE refresh_tokens SET last_activity_at = now() - interval '11 minutes' WHERE user_id = '${annotator_id}' AND revoked_at IS NULL"
+          idle_refresh_status="$(
+            curl --silent --show-error --cookie /tmp/rubricflow-cookies \
+              --cookie-jar /tmp/rubricflow-cookies --request POST \
+              --output /tmp/idle-refresh.json --write-out '%{http_code}' \
+              http://localhost:8000/auth/refresh
+          )"
+          test "$idle_refresh_status" = "401"
+          test "$(jq --raw-output .detail /tmp/idle-refresh.json)" = \
+            "Session expired due to inactivity"
+          test "$(
+            docker compose exec --no-TTY db psql -U rubricflow -d rubricflow \
+              --tuples-only --no-align \
+              -c "SELECT count(*) FROM refresh_tokens WHERE user_id = '${annotator_id}' AND revoked_at IS NULL"
+          )" = "0"
+          sh scripts/verify-phase-5-review-workflow.sh
       - name: Show service logs
         if: always()
         run: docker compose logs
