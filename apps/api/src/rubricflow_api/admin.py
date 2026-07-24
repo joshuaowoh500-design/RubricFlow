@@ -9,12 +9,14 @@ from sqlalchemy.exc import IntegrityError
 
 from rubricflow_api.audit import record_audit_event
 from rubricflow_api.dependencies import AdminUser, DbSession
+from rubricflow_api.domain_models import MembershipRole, OrganizationMembership
 from rubricflow_api.models import RefreshToken, User, UserRole
 from rubricflow_api.review_service import cancel_reviews_for_deactivated_reviewer
 from rubricflow_api.schemas import AnnotatorCreate, UserResponse, UserStatusUpdate
 from rubricflow_api.security import hash_password
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+manager_roles = (MembershipRole.OWNER, MembershipRole.ADMIN)
 
 
 def create_worker_account(
@@ -75,6 +77,43 @@ def create_reviewer(
     return create_worker_account(payload, request, db, admin, UserRole.REVIEWER)
 
 
+def managed_worker_for_status_change(
+    db: DbSession, user_id: uuid.UUID, admin_id: uuid.UUID
+) -> User:
+    user = db.scalar(
+        select(User)
+        .where(
+            User.id == user_id,
+            User.role.in_((UserRole.ANNOTATOR, UserRole.REVIEWER)),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    target_organizations = set(
+        db.scalars(
+            select(OrganizationMembership.organization_id).where(
+                OrganizationMembership.user_id == user.id,
+                OrganizationMembership.is_active.is_(True),
+            )
+        )
+    )
+    managed_organizations = set(
+        db.scalars(
+            select(OrganizationMembership.organization_id).where(
+                OrganizationMembership.user_id == admin_id,
+                OrganizationMembership.membership_role.in_(manager_roles),
+                OrganizationMembership.is_active.is_(True),
+            )
+        )
+    )
+    if not target_organizations or not target_organizations.issubset(managed_organizations):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return user
+
+
 @router.patch("/users/{user_id}/status", response_model=UserResponse)
 def set_user_status(
     user_id: uuid.UUID,
@@ -83,13 +122,7 @@ def set_user_status(
     db: DbSession,
     admin: AdminUser,
 ) -> User:
-    user = db.get(User, user_id)
-    if user is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    if user.id == admin.id and not payload.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot deactivate yourself"
-        )
+    user = managed_worker_for_status_change(db, user_id, admin.id)
     user.is_active = payload.is_active
     if not payload.is_active:
         if user.role is UserRole.REVIEWER:

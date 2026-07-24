@@ -45,17 +45,26 @@ ACTIVE_REVIEW_STATUSES = (
 def eligible_reviewer(db: Session, organization_id: uuid.UUID, reviewer_id: uuid.UUID) -> User:
     user = db.scalar(
         select(User)
-        .join(OrganizationMembership, OrganizationMembership.user_id == User.id)
         .where(
             User.id == reviewer_id,
             User.role == UserRole.REVIEWER,
             User.is_active.is_(True),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    membership = db.scalar(
+        select(OrganizationMembership)
+        .where(
             OrganizationMembership.organization_id == organization_id,
+            OrganizationMembership.user_id == reviewer_id,
             OrganizationMembership.membership_role == MembershipRole.REVIEWER,
             OrganizationMembership.is_active.is_(True),
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    if user is None:
+    if user is None or membership is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Reviewer must be an active organization member",

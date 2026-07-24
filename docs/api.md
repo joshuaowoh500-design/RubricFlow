@@ -12,9 +12,13 @@ All endpoints use the existing HttpOnly cookie or Bearer-token authentication. R
 ## Reviewer accounts and organization membership
 
 - `POST /admin/reviewers` creates a Reviewer account. Body fields match Annotator creation: `email`, `username`, and `password`.
-- `PATCH /admin/users/{user_id}/status` cancels all active review assignments before a Reviewer account is deactivated.
+- `PATCH /admin/users/{user_id}/status` is limited to Annotator and Reviewer accounts whose active organizations are all managed by the acting Owner or organization Admin. Reviewer deactivation cancels all active review assignments before the account is disabled.
 - `POST /admin/organizations/{organization_id}/members` adds the account with `membership_role: "reviewer"`.
 - `DELETE /admin/organizations/{organization_id}/members/{user_id}` deactivates membership and cancels that reviewer's active review assignments with history and audit records.
+
+Reviewer assignment and both deactivation paths lock the Reviewer account and
+organization membership in a consistent order. Concurrent assignment cannot
+leave active work owned by a Reviewer whose account or membership was disabled.
 
 ## Review assignment administration
 

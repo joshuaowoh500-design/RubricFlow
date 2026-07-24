@@ -483,11 +483,14 @@ def remove_member(
 ) -> None:
     membership = manager_membership(db, organization_id, admin.id)
     target = db.scalar(
-        select(OrganizationMembership).where(
+        select(OrganizationMembership)
+        .where(
             OrganizationMembership.organization_id == organization_id,
             OrganizationMembership.user_id == user_id,
             OrganizationMembership.is_active.is_(True),
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")

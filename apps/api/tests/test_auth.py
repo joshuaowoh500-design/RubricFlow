@@ -294,6 +294,16 @@ def test_admin_deactivates_account_and_event_is_audited(
     assert login(client, annotator.email).status_code == 200
     client.cookies.clear()
     assert login(client, admin.email).status_code == 200
+    organization = client.post(
+        "/admin/organizations",
+        json={"name": "Account lifecycle", "slug": "account-lifecycle"},
+    )
+    assert organization.status_code == 201
+    membership = client.post(
+        f"/admin/organizations/{organization.json()['id']}/members",
+        json={"user_id": str(annotator.id), "membership_role": "annotator"},
+    )
+    assert membership.status_code == 201
 
     response = client.patch(f"/admin/users/{annotator.id}/status", json={"is_active": False})
 

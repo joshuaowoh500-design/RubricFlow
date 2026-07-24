@@ -101,3 +101,103 @@ test "$(jq --slurp '[.[] | select(.decision == "approved")] | length' \
 
 tasks="$(request "$admin_cookie" GET "/admin/projects/$project_id/tasks?external_id=phase-five-review-task")"
 test "$(printf '%s' "$tasks" | jq --raw-output '.items[0].status')" = "completed"
+
+set_review_required() {
+  request "$admin_cookie" PATCH "/admin/projects/$project_id/settings" \
+    "{\"required_annotations_per_task\":1,\"review_required\":$1,\"completion_policy\":\"all_assigned\",\"rejected_evaluations_count_as_valid\":false}" \
+    > /dev/null
+}
+
+submit_without_automatic_review() {
+  external_id="$1"
+  task="$(request "$admin_cookie" POST "/admin/projects/$project_id/tasks" \
+    "{\"external_id\":\"$external_id\",\"task_type\":\"text\",\"source_payload\":{\"prompt\":\"Concurrency check\"},\"priority\":10}")"
+  task_id="$(printf '%s' "$task" | jq --raw-output .id)"
+  assignment="$(request "$admin_cookie" POST "/admin/tasks/$task_id/assignments" \
+    "{\"annotator_id\":\"$annotator_id\"}")"
+  assignment_id="$(printf '%s' "$assignment" | jq --raw-output .id)"
+  evaluation="$(request "$annotator_cookie" POST "/annotator/assignments/$assignment_id/evaluation")"
+  evaluation_id="$(printf '%s' "$evaluation" | jq --raw-output .id)"
+  evaluation_version="$(printf '%s' "$evaluation" | jq --raw-output .version)"
+  saved="$(request "$annotator_cookie" PUT "/annotator/evaluations/$evaluation_id/responses" \
+    "{\"version\":$evaluation_version,\"responses\":[{\"criterion_id\":\"$criterion_id\",\"text_value\":\"Concurrency rationale\"}]}")"
+  saved_version="$(printf '%s' "$saved" | jq --raw-output .version)"
+  request "$annotator_cookie" POST "/annotator/evaluations/$evaluation_id/submit" \
+    "{\"version\":$saved_version}" > /dev/null
+  printf '%s' "$evaluation_id"
+}
+
+set_review_required false
+membership_race_evaluation_id="$(submit_without_automatic_review phase-five-membership-race)"
+set_review_required true
+
+docker compose exec --no-TTY db psql --username rubricflow --dbname rubricflow \
+  --set ON_ERROR_STOP=1 <<'SQL' > /dev/null
+CREATE OR REPLACE FUNCTION phase_five_pause_review_insert()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  PERFORM pg_sleep(2);
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER phase_five_pause_review_insert
+BEFORE INSERT ON review_assignments
+FOR EACH ROW EXECUTE FUNCTION phase_five_pause_review_insert();
+SQL
+
+(
+  request "$admin_cookie" POST \
+    "/admin/evaluations/$membership_race_evaluation_id/review-assignment" \
+    "{\"reviewer_id\":\"$reviewer_id\"}" \
+    > "$cookie_dir/membership-race-assignment.json"
+) &
+membership_assignment_pid=$!
+sleep 1
+request "$admin_cookie" DELETE \
+  "/admin/organizations/$organization_id/members/$reviewer_id" > /dev/null
+wait "$membership_assignment_pid"
+
+membership_active_reviews="$(docker compose exec --no-TTY db psql \
+  --username rubricflow --dbname rubricflow --tuples-only --no-align \
+  --command "SELECT count(*) FROM review_assignments WHERE evaluation_id = '$membership_race_evaluation_id' AND status IN ('assigned', 'in_progress');")"
+test "$membership_active_reviews" = "0"
+membership_is_active="$(docker compose exec --no-TTY db psql \
+  --username rubricflow --dbname rubricflow --tuples-only --no-align \
+  --command "SELECT is_active FROM organization_memberships WHERE organization_id = '$organization_id' AND user_id = '$reviewer_id';")"
+test "$membership_is_active" = "f"
+
+request "$admin_cookie" POST "/admin/organizations/$organization_id/members" \
+  "{\"user_id\":\"$reviewer_id\",\"membership_role\":\"reviewer\"}" > /dev/null
+
+set_review_required false
+account_race_evaluation_id="$(submit_without_automatic_review phase-five-account-race)"
+set_review_required true
+
+(
+  request "$admin_cookie" POST \
+    "/admin/evaluations/$account_race_evaluation_id/review-assignment" \
+    "{\"reviewer_id\":\"$reviewer_id\"}" \
+    > "$cookie_dir/account-race-assignment.json"
+) &
+account_assignment_pid=$!
+sleep 1
+request "$admin_cookie" PATCH "/admin/users/$reviewer_id/status" \
+  '{"is_active":false}' > /dev/null
+wait "$account_assignment_pid"
+
+account_active_reviews="$(docker compose exec --no-TTY db psql \
+  --username rubricflow --dbname rubricflow --tuples-only --no-align \
+  --command "SELECT count(*) FROM review_assignments WHERE evaluation_id = '$account_race_evaluation_id' AND status IN ('assigned', 'in_progress');")"
+test "$account_active_reviews" = "0"
+reviewer_is_active="$(docker compose exec --no-TTY db psql \
+  --username rubricflow --dbname rubricflow --tuples-only --no-align \
+  --command "SELECT is_active FROM users WHERE id = '$reviewer_id';")"
+test "$reviewer_is_active" = "f"
+
+docker compose exec --no-TTY db psql --username rubricflow --dbname rubricflow \
+  --set ON_ERROR_STOP=1 <<'SQL' > /dev/null
+DROP TRIGGER phase_five_pause_review_insert ON review_assignments;
+DROP FUNCTION phase_five_pause_review_insert();
+SQL

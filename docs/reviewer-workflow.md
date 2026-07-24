@@ -10,6 +10,13 @@ If no reviewer is available, the task remains `awaiting_review`. An Owner or org
 
 Each review assignment stores the evaluation's submission time and a complete immutable copy of the submitted evaluation presented to that reviewer. Returned queue entries retain their original ordering context, and earlier review details remain historically accurate after the live evaluation is corrected. Disabling review for a project is serialized with assignment and decision mutations, then cancels its active reviews before recalculating tasks. Deactivating a Reviewer account also cancels all of that reviewer's active work, allowing safe reassignment without restoring stale authority after reactivation.
 
+Reviewer assignment, account deactivation, and membership removal lock the
+Reviewer account and organization membership in a consistent order. This
+serializes eligibility checks with deactivation so concurrent requests cannot
+strand active work on an inactive Reviewer. The global worker-status endpoint
+is limited to Annotator and Reviewer accounts whose active organizations are
+all managed by the acting Owner or organization Admin.
+
 ## Lifecycle
 
 ```mermaid

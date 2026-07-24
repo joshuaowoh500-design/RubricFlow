@@ -749,6 +749,40 @@ def test_deactivating_reviewer_cancels_active_work_before_reactivation(
     assert reassigned.json()["id"] != str(review.id)
 
 
+def test_admin_cannot_deactivate_reviewer_from_another_organization(
+    client, db, create_user
+) -> None:
+    workspace = setup_review_workspace(client, create_user)
+    submit_task(client, workspace)
+    review = db.scalar(select(ReviewAssignment))
+    outsider = create_user(
+        email="outside-admin@example.com",
+        username="outside-admin",
+        role=UserRole.ADMIN,
+    )
+    client.cookies.clear()
+    login(client, outsider.email)
+    outside_organization = client.post(
+        "/admin/organizations",
+        json={"name": "Outside organization", "slug": "outside-organization"},
+    )
+    assert outside_organization.status_code == 201
+
+    response = client.patch(
+        f"/admin/users/{workspace['reviewers'][0].id}/status",
+        json={"is_active": False},
+    )
+
+    assert response.status_code == 404
+    db.refresh(workspace["reviewers"][0])
+    db.refresh(review)
+    assert workspace["reviewers"][0].is_active
+    assert review.status in (
+        ReviewAssignmentStatus.ASSIGNED.value,
+        ReviewAssignmentStatus.IN_PROGRESS.value,
+    )
+
+
 def test_disabling_project_review_cancels_stale_review_work(client, db, create_user) -> None:
     workspace = setup_review_workspace(client, create_user)
     submitted = submit_task(client, workspace)
