@@ -172,7 +172,7 @@ VALUES (
 INSERT INTO review_assignments (
   id, organization_id, project_id, task_id, evaluation_id, annotator_id,
   reviewer_id, assigned_by_id, assignment_method, status, lock_version,
-  submission_time
+  evaluation_snapshot, submission_time, started_at
 )
 VALUES (
   '00000000-0000-0000-0000-000000000080',
@@ -186,6 +186,8 @@ VALUES (
   'manual',
   'in_progress',
   1,
+  '{"marker":"review-submission-snapshot"}'::jsonb,
+  now(),
   now()
 );
 

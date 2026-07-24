@@ -58,6 +58,7 @@ class ReviewAssignment(TimestampMixin, Base):
     )
     decision: Mapped[str | None] = mapped_column(String(24))
     lock_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    evaluation_snapshot: Mapped[dict[str, Any]] = mapped_column(json_type, nullable=False)
     assigned_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, server_default=func.now(), nullable=False
     )
@@ -91,6 +92,17 @@ class ReviewAssignment(TimestampMixin, Base):
             "decision IS NULL OR decision IN ('approved', 'rejected', 'returned')",
             name="ck_review_assignment_decision",
         ),
+        CheckConstraint(
+            "(status IN ('assigned', 'in_progress') AND decision IS NULL "
+            "AND completed_at IS NULL) OR "
+            "(status = 'completed' AND decision IS NOT NULL AND completed_at IS NOT NULL) OR "
+            "(status = 'cancelled' AND decision IS NULL AND completed_at IS NULL)",
+            name="ck_review_assignment_lifecycle",
+        ),
+        CheckConstraint(
+            "status <> 'in_progress' OR started_at IS NOT NULL",
+            name="ck_review_assignment_started",
+        ),
         CheckConstraint("lock_version >= 0", name="ck_review_assignment_lock_version"),
         Index(
             "uq_active_review_assignment",
@@ -98,6 +110,13 @@ class ReviewAssignment(TimestampMixin, Base):
             unique=True,
             postgresql_where=text("status IN ('assigned', 'in_progress')"),
             sqlite_where=text("status IN ('assigned', 'in_progress')"),
+        ),
+        Index(
+            "uq_terminal_review_outcome",
+            "evaluation_id",
+            unique=True,
+            postgresql_where=text("status = 'completed' AND decision IN ('approved', 'rejected')"),
+            sqlite_where=text("status = 'completed' AND decision IN ('approved', 'rejected')"),
         ),
         Index("ix_review_reviewer_status", "reviewer_id", "status"),
         Index("ix_review_project_status", "project_id", "status"),

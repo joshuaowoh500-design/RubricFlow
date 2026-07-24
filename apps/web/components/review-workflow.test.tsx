@@ -64,7 +64,7 @@ function reviewDetail(status: "assigned" | "completed" = "assigned"): ReviewDeta
       rejection: null,
     },
     comments: status === "completed" ? [{ id: "10000000-0000-4000-8000-000000000012", author_id: ids.reviewer, criterion_id: null, comment: "Approved as submitted", created_at: "2026-07-22T00:10:00Z" }] : [],
-    history: [{ id: "10000000-0000-4000-8000-000000000013", reviewer_id: ids.reviewer, action: status === "completed" ? "approved" : "assigned", previous_status: null, new_status: status === "completed" ? "approved" : "assigned", comments_snapshot: {}, created_at: "2026-07-22T00:00:00Z" }],
+    history: [{ id: "10000000-0000-4000-8000-000000000013", reviewer_id: ids.reviewer, action: status === "completed" ? "approved" : "assigned", previous_status: null, new_status: status === "completed" ? "completed" : "assigned", comments_snapshot: {}, created_at: "2026-07-22T00:00:00Z" }],
   };
 }
 
@@ -94,6 +94,12 @@ describe("reviewer workflow", () => {
     expect(screen.getByLabelText("Return reason")).toBeInTheDocument();
   });
 
+  it("requires a reason before confirming a rejection", () => {
+    render(<ReviewActionDialog action="rejected" busy={false} onCancel={vi.fn()} onConfirm={vi.fn()} onReasonChange={vi.fn()} reason="" />);
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+    expect(screen.getByLabelText("Rejection reason")).toBeInTheDocument();
+  });
+
   it("records an approval and renders the immutable result", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(reviewDetail()), { status: 200, headers: { "Content-Type": "application/json" } }))
@@ -106,6 +112,21 @@ describe("reviewer workflow", () => {
     await waitFor(() => expect(screen.getByText("Approved as submitted")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls[1][0]).toContain(`/reviewer/reviews/${ids.review}/approve`);
+  });
+
+  it("refreshes stale review state after a decision conflict", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(reviewDetail()), { status: 200, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Review version conflict" }), { status: 409, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(reviewDetail("completed")), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ReviewDetailView reviewId={ids.review} />);
+    await screen.findByRole("button", { name: "Approve" });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await screen.findByText("This review changed before your decision was recorded. The latest state is shown.");
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it("renders returned reviewer feedback with the evaluation snapshot", () => {

@@ -136,6 +136,34 @@ def submit_task(client: TestClient, workspace: dict, external_id: str = "review-
     }
 
 
+def submit_existing_assignment(
+    client: TestClient,
+    workspace: dict,
+    *,
+    annotator,
+    assignment_id: str,
+    text: str,
+) -> dict:
+    client.cookies.clear()
+    login(client, annotator.email)
+    started = client.post(f"/annotator/assignments/{assignment_id}/evaluation")
+    assert started.status_code == 200, started.text
+    saved = client.put(
+        f"/annotator/evaluations/{started.json()['id']}/responses",
+        json={
+            "version": started.json()["version"],
+            "responses": [{"criterion_id": workspace["criterion"]["id"], "text_value": text}],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    submitted = client.post(
+        f"/annotator/evaluations/{started.json()['id']}/submit",
+        json={"version": saved.json()["version"]},
+    )
+    assert submitted.status_code == 200, submitted.text
+    return submitted.json()
+
+
 def reviewer_queue(client: TestClient, reviewer_email: str) -> dict:
     client.cookies.clear()
     login(client, reviewer_email)
@@ -181,12 +209,19 @@ def test_automatic_assignment_queue_and_role_separation(client, db, create_user)
         reviewer_id=stored.annotator_id,
         assignment_method="manual",
         status=ReviewAssignmentStatus.CANCELLED.value,
+        evaluation_snapshot=stored.evaluation_snapshot,
         submission_time=stored.submission_time,
     )
     db.add(invalid)
     with pytest.raises(IntegrityError):
         db.commit()
     db.rollback()
+    stored = db.scalar(select(ReviewAssignment))
+    stored.status = ReviewAssignmentStatus.COMPLETED.value
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
+    stored = db.scalar(select(ReviewAssignment))
     db.add(
         ReviewComment(
             review_assignment_id=stored.id,
@@ -306,6 +341,12 @@ def test_approval_locks_comments_and_completes_task(client, db, create_user) -> 
     )
     assert review_cycles.status_code == 200
     assert len(review_cycles.json()) == 1
+    terminal_reassignment = client.post(
+        f"/admin/evaluations/{submitted['evaluation']['id']}/review-assignment",
+        json={"reviewer_id": str(workspace["reviewers"][0].id)},
+    )
+    assert terminal_reassignment.status_code == 409
+    assert terminal_reassignment.json()["detail"] == "Evaluation review is already terminal"
     outside_admin = create_user(
         email="outside-review-admin@example.com",
         username="outside-review-admin",
@@ -331,9 +372,7 @@ def test_return_preserves_answers_and_requires_resubmission(client, db, create_u
     )
     assert returned.status_code == 200, returned.text
     assert returned.json()["decision"] == "returned"
-    assert returned.json()["evaluation"]["review_feedback"][0]["comment"] == (
-        "Add supporting detail."
-    )
+    assert returned.json()["comments"][0]["comment"] == "Add supporting detail."
     returned_queue = client.get("/reviewer/reviews?queue=returned")
     assert returned_queue.status_code == 200
     assert returned_queue.json()["total"] == 1
@@ -354,9 +393,23 @@ def test_return_preserves_answers_and_requires_resubmission(client, db, create_u
     login(client, workspace["annotator"].email)
     detail = client.get(f"/annotator/assignments/{assignment.id}/evaluation")
     assert detail.status_code == 200
+    assert detail.json()["review_feedback"][0]["comment"] == "Add supporting detail."
+    corrected = client.put(
+        f"/annotator/evaluations/{evaluation.id}/responses",
+        json={
+            "version": detail.json()["version"],
+            "responses": [
+                {
+                    "criterion_id": workspace["criterion"]["id"],
+                    "text_value": "Corrected rationale with supporting detail",
+                }
+            ],
+        },
+    )
+    assert corrected.status_code == 200, corrected.text
     resubmitted = client.post(
         f"/annotator/evaluations/{evaluation.id}/submit",
-        json={"version": detail.json()["version"]},
+        json={"version": corrected.json()["version"]},
     )
     assert resubmitted.status_code == 200, resubmitted.text
     active_reviews = list(
@@ -368,6 +421,18 @@ def test_return_preserves_answers_and_requires_resubmission(client, db, create_u
         )
     )
     assert len(active_reviews) == 1
+    client.cookies.clear()
+    login(client, workspace["reviewers"][0].email)
+    historical = client.get(f"/reviewer/reviews/{review['id']}")
+    assert historical.status_code == 200, historical.text
+    assert historical.json()["evaluation"]["responses"][0]["text_value"].startswith(
+        "Complete rationale"
+    )
+    current = client.get(f"/reviewer/reviews/{active_reviews[0].id}")
+    assert current.status_code == 200, current.text
+    assert current.json()["evaluation"]["responses"][0]["text_value"] == (
+        "Corrected rationale with supporting detail"
+    )
     assert db.scalar(
         select(ReviewHistory).where(
             ReviewHistory.review_assignment_id == uuid.UUID(review["id"]),
@@ -376,7 +441,13 @@ def test_return_preserves_answers_and_requires_resubmission(client, db, create_u
     )
 
 
-def test_rejection_obeys_completion_policy(client, db, create_user) -> None:
+@pytest.mark.parametrize(
+    ("rejected_counts", "expected_task_status"),
+    [(True, TaskStatus.COMPLETED), (False, TaskStatus.PENDING)],
+)
+def test_rejection_obeys_completion_policy(
+    client, db, create_user, rejected_counts, expected_task_status
+) -> None:
     workspace = setup_review_workspace(client, create_user)
     client.patch(
         f"/admin/projects/{workspace['project']['id']}/settings",
@@ -384,19 +455,33 @@ def test_rejection_obeys_completion_policy(client, db, create_user) -> None:
             "required_annotations_per_task": 1,
             "review_required": True,
             "completion_policy": "first_valid_submission",
-            "rejected_evaluations_count_as_valid": True,
+            "rejected_evaluations_count_as_valid": rejected_counts,
         },
     )
     submitted = submit_task(client, workspace)
     review = reviewer_queue(client, workspace["reviewers"][0].email)["items"][0]
     started = start_review(client, review)
+    missing_reason = client.post(
+        f"/reviewer/reviews/{review['id']}/reject",
+        json={"version": started["version"]},
+    )
+    assert missing_reason.status_code == 422
     rejected = client.post(
         f"/reviewer/reviews/{review['id']}/reject",
-        json={"version": started["version"], "comments": [{"comment": "Invalid outcome."}]},
+        json={"version": started["version"], "reason": "Invalid outcome."},
     )
     assert rejected.status_code == 200, rejected.text
-    assert rejected.json()["evaluation"]["status"] == "rejected"
-    assert db.get(Task, uuid.UUID(submitted["task"]["id"])).status is TaskStatus.COMPLETED
+    assert rejected.json()["decision"] == "rejected"
+    assert (
+        db.get(EvaluationSession, uuid.UUID(submitted["evaluation"]["id"])).status
+        is EvaluationStatus.REJECTED
+    )
+    assert rejected.json()["comments"][0]["comment"] == "Invalid outcome."
+    history = db.scalar(select(ReviewHistory).where(ReviewHistory.action == "rejected"))
+    assert history is not None
+    assert history.previous_status == "in_progress"
+    assert history.new_status == "completed"
+    assert db.get(Task, uuid.UUID(submitted["task"]["id"])).status is expected_task_status
 
 
 def test_workload_balancing_and_cross_reviewer_404(client, db, create_user) -> None:
@@ -435,24 +520,12 @@ def test_multiple_annotations_complete_only_after_required_reviews(client, db, c
         f"/admin/tasks/{first['task']['id']}/assignments",
         json={"annotator_id": str(second_annotator.id)},
     ).json()
-    # Submit the already-created second assignment without creating another task.
-    client.cookies.clear()
-    login(client, second_annotator.email)
-    started_eval = client.post(
-        f"/annotator/assignments/{second_assignment['id']}/evaluation"
-    ).json()
-    saved = client.put(
-        f"/annotator/evaluations/{started_eval['id']}/responses",
-        json={
-            "version": started_eval["version"],
-            "responses": [
-                {"criterion_id": workspace["criterion"]["id"], "text_value": "Second rationale"}
-            ],
-        },
-    ).json()
-    client.post(
-        f"/annotator/evaluations/{started_eval['id']}/submit",
-        json={"version": saved["version"]},
+    submit_existing_assignment(
+        client,
+        workspace,
+        annotator=second_annotator,
+        assignment_id=second_assignment["id"],
+        text="Second rationale",
     )
     reviews = list(db.scalars(select(ReviewAssignment).order_by(ReviewAssignment.id)))
     assert len(reviews) == 2
@@ -470,6 +543,142 @@ def test_multiple_annotations_complete_only_after_required_reviews(client, db, c
         assert response.status_code == 200, response.text
         expected = TaskStatus.AWAITING_REVIEW if index == 0 else TaskStatus.COMPLETED
         assert db.get(Task, uuid.UUID(first["task"]["id"])).status is expected
+
+
+def test_minimum_required_completes_after_review_threshold_with_surplus_work(
+    client, db, create_user
+) -> None:
+    workspace = setup_review_workspace(client, create_user, reviewer_count=2)
+    client.patch(
+        f"/admin/projects/{workspace['project']['id']}/settings",
+        json={
+            "required_annotations_per_task": 2,
+            "review_required": True,
+            "completion_policy": "minimum_required",
+            "rejected_evaluations_count_as_valid": False,
+        },
+    )
+    second = create_user(email="minimum-second@example.com", username="minimum-second")
+    surplus = create_user(email="minimum-surplus@example.com", username="minimum-surplus")
+    for annotator in (second, surplus):
+        response = client.post(
+            f"/admin/organizations/{workspace['organization']['id']}/members",
+            json={"user_id": str(annotator.id), "membership_role": "annotator"},
+        )
+        assert response.status_code == 201, response.text
+    first = submit_task(client, workspace, "minimum-review-task")
+    client.cookies.clear()
+    login(client, workspace["admin"].email)
+    second_assignment = client.post(
+        f"/admin/tasks/{first['task']['id']}/assignments",
+        json={"annotator_id": str(second.id)},
+    )
+    surplus_assignment = client.post(
+        f"/admin/tasks/{first['task']['id']}/assignments",
+        json={"annotator_id": str(surplus.id)},
+    )
+    assert second_assignment.status_code == 201, second_assignment.text
+    assert surplus_assignment.status_code == 201, surplus_assignment.text
+    submit_existing_assignment(
+        client,
+        workspace,
+        annotator=second,
+        assignment_id=second_assignment.json()["id"],
+        text="Second minimum rationale",
+    )
+    reviews = list(db.scalars(select(ReviewAssignment).order_by(ReviewAssignment.id)))
+    assert len(reviews) == 2
+    for index, review in enumerate(reviews):
+        reviewer = next(item for item in workspace["reviewers"] if item.id == review.reviewer_id)
+        client.cookies.clear()
+        login(client, reviewer.email)
+        started = client.post(
+            f"/reviewer/reviews/{review.id}/start",
+            json={"version": review.lock_version},
+        )
+        approved = client.post(
+            f"/reviewer/reviews/{review.id}/approve",
+            json={"version": started.json()["version"]},
+        )
+        assert approved.status_code == 200, approved.text
+        expected = TaskStatus.COMPLETED if index == 1 else TaskStatus.ASSIGNED
+        assert db.get(Task, uuid.UUID(first["task"]["id"])).status is expected
+    assert (
+        db.get(TaskAssignment, uuid.UUID(surplus_assignment.json()["id"])).status
+        is AssignmentStatus.ASSIGNED
+    )
+
+
+def test_return_cannot_reopen_task_completed_by_another_review(client, db, create_user) -> None:
+    workspace = setup_review_workspace(client, create_user, reviewer_count=2)
+    client.patch(
+        f"/admin/projects/{workspace['project']['id']}/settings",
+        json={
+            "required_annotations_per_task": 1,
+            "review_required": True,
+            "completion_policy": "first_valid_submission",
+            "rejected_evaluations_count_as_valid": False,
+        },
+    )
+    second_annotator = create_user(email="terminal-second@example.com", username="terminal-second")
+    client.post(
+        f"/admin/organizations/{workspace['organization']['id']}/members",
+        json={"user_id": str(second_annotator.id), "membership_role": "annotator"},
+    )
+    first = submit_task(client, workspace, "terminal-review-task")
+    client.cookies.clear()
+    login(client, workspace["admin"].email)
+    second_assignment = client.post(
+        f"/admin/tasks/{first['task']['id']}/assignments",
+        json={"annotator_id": str(second_annotator.id)},
+    )
+    assert second_assignment.status_code == 201, second_assignment.text
+    second_evaluation = submit_existing_assignment(
+        client,
+        workspace,
+        annotator=second_annotator,
+        assignment_id=second_assignment.json()["id"],
+        text="Second submitted rationale",
+    )
+    reviews = {
+        str(review.evaluation_id): review for review in db.scalars(select(ReviewAssignment)).all()
+    }
+    first_review = reviews[first["evaluation"]["id"]]
+    first_reviewer = next(
+        reviewer for reviewer in workspace["reviewers"] if reviewer.id == first_review.reviewer_id
+    )
+    client.cookies.clear()
+    login(client, first_reviewer.email)
+    first_started = start_review(
+        client, {"id": str(first_review.id), "version": first_review.lock_version}
+    )
+    approved = client.post(
+        f"/reviewer/reviews/{first_review.id}/approve",
+        json={"version": first_started["version"]},
+    )
+    assert approved.status_code == 200, approved.text
+    assert db.get(Task, uuid.UUID(first["task"]["id"])).status is TaskStatus.COMPLETED
+
+    second_review = reviews[second_evaluation["id"]]
+    second_reviewer = next(
+        reviewer for reviewer in workspace["reviewers"] if reviewer.id == second_review.reviewer_id
+    )
+    client.cookies.clear()
+    login(client, second_reviewer.email)
+    second_started = client.post(
+        f"/reviewer/reviews/{second_review.id}/start",
+        json={"version": second_review.lock_version},
+    )
+    assert second_started.status_code == 200, second_started.text
+    returned = client.post(
+        f"/reviewer/reviews/{second_review.id}/return",
+        json={"version": second_started.json()["version"], "reason": "Needs correction"},
+    )
+    assert returned.status_code == 409
+    assert returned.json()["detail"] == "Terminal task cannot be returned"
+    db.refresh(second_review)
+    assert second_review.status == ReviewAssignmentStatus.IN_PROGRESS.value
+    assert db.get(Task, uuid.UUID(first["task"]["id"])).status is TaskStatus.COMPLETED
 
 
 def test_removing_reviewer_cancels_active_work_and_audits(client, db, create_user) -> None:
@@ -496,6 +705,48 @@ def test_removing_reviewer_cancels_active_work_and_audits(client, db, create_use
     client.cookies.clear()
     login(client, workspace["reviewers"][0].email)
     assert client.get(f"/reviewer/reviews/{review.id}").status_code == 404
+
+
+def test_deactivating_reviewer_cancels_active_work_before_reactivation(
+    client, db, create_user
+) -> None:
+    workspace = setup_review_workspace(client, create_user)
+    submitted = submit_task(client, workspace)
+    review = db.scalar(select(ReviewAssignment))
+    client.cookies.clear()
+    login(client, workspace["admin"].email)
+    response = client.patch(
+        f"/admin/users/{workspace['reviewers'][0].id}/status",
+        json={"is_active": False},
+    )
+    assert response.status_code == 200, response.text
+    db.refresh(review)
+    assert review.status == ReviewAssignmentStatus.CANCELLED.value
+    assert db.scalar(
+        select(AuditLog).where(AuditLog.event_type == "review_cancelled_account_deactivated")
+    )
+    inactive_login = client.post(
+        "/auth/login",
+        json={
+            "email": workspace["reviewers"][0].email,
+            "password": "CorrectHorseBattery1!",
+        },
+    )
+    assert inactive_login.status_code == 401
+
+    client.cookies.clear()
+    login(client, workspace["admin"].email)
+    reactivated = client.patch(
+        f"/admin/users/{workspace['reviewers'][0].id}/status",
+        json={"is_active": True},
+    )
+    assert reactivated.status_code == 200
+    reassigned = client.post(
+        f"/admin/evaluations/{submitted['evaluation']['id']}/review-assignment",
+        json={"reviewer_id": str(workspace["reviewers"][0].id)},
+    )
+    assert reassigned.status_code == 201, reassigned.text
+    assert reassigned.json()["id"] != str(review.id)
 
 
 def test_disabling_project_review_cancels_stale_review_work(client, db, create_user) -> None:

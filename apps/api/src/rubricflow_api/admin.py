@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from rubricflow_api.audit import record_audit_event
 from rubricflow_api.dependencies import AdminUser, DbSession
 from rubricflow_api.models import RefreshToken, User, UserRole
+from rubricflow_api.review_service import cancel_reviews_for_deactivated_reviewer
 from rubricflow_api.schemas import AnnotatorCreate, UserResponse, UserStatusUpdate
 from rubricflow_api.security import hash_password
 
@@ -91,6 +92,13 @@ def set_user_status(
         )
     user.is_active = payload.is_active
     if not payload.is_active:
+        if user.role is UserRole.REVIEWER:
+            cancel_reviews_for_deactivated_reviewer(
+                db,
+                reviewer_id=user.id,
+                actor_id=admin.id,
+                ip_address=request.client.host if request.client else None,
+            )
         db.execute(
             update(RefreshToken)
             .where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))

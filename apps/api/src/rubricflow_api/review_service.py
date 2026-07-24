@@ -16,7 +16,9 @@ from rubricflow_api.domain_models import (
     Organization,
     OrganizationMembership,
     Project,
+    Task,
     TaskAssignment,
+    TaskStatus,
 )
 from rubricflow_api.evaluation_models import (
     EvaluationRejection,
@@ -70,6 +72,20 @@ def active_review_for_evaluation(db: Session, evaluation_id: uuid.UUID) -> Revie
     )
 
 
+def terminal_review_for_evaluation(
+    db: Session, evaluation_id: uuid.UUID
+) -> ReviewAssignment | None:
+    return db.scalar(
+        select(ReviewAssignment).where(
+            ReviewAssignment.evaluation_id == evaluation_id,
+            ReviewAssignment.status == ReviewAssignmentStatus.COMPLETED.value,
+            ReviewAssignment.decision.in_(
+                (ReviewDecision.APPROVED.value, ReviewDecision.REJECTED.value)
+            ),
+        )
+    )
+
+
 def record_history(
     db: Session,
     review: ReviewAssignment,
@@ -100,7 +116,15 @@ def create_review_assignment(
     method: str,
     ip_address: str | None,
 ) -> ReviewAssignment:
-    project = db.get(Project, evaluation.project_id)
+    # This lock is shared with project-settings updates. It prevents a review
+    # from being created from a stale `review_required=true` read while review
+    # is concurrently disabled for the project.
+    project = db.scalar(
+        select(Project)
+        .where(Project.id == evaluation.project_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if project is None or not project.review_required:
         raise HTTPException(status_code=409, detail="Evaluation does not require review")
     if (
@@ -115,6 +139,13 @@ def create_review_assignment(
     eligible_reviewer(db, evaluation.organization_id, reviewer_id)
     if active_review_for_evaluation(db, evaluation.id) is not None:
         raise HTTPException(status_code=409, detail="Evaluation already has an active review")
+    if terminal_review_for_evaluation(db, evaluation.id) is not None:
+        raise HTTPException(status_code=409, detail="Evaluation review is already terminal")
+    # A review cycle owns the exact submission presented to its reviewer.
+    # Returned evaluations may later be edited, so reading the live evaluation
+    # would otherwise rewrite the historical evidence for the earlier cycle.
+    from rubricflow_api.evaluation_service import evaluation_read
+
     review = ReviewAssignment(
         organization_id=evaluation.organization_id,
         project_id=evaluation.project_id,
@@ -126,6 +157,7 @@ def create_review_assignment(
         assignment_method=method,
         status=ReviewAssignmentStatus.ASSIGNED.value,
         lock_version=0,
+        evaluation_snapshot=evaluation_read(db, evaluation).model_dump(mode="json"),
         submission_time=(
             evaluation.submitted_at or evaluation.rejected_at or evaluation.updated_at
         ),
@@ -267,6 +299,21 @@ def owned_review(
     return review
 
 
+def lock_review_for_mutation(
+    db: Session, review_id: uuid.UUID, reviewer_id: uuid.UUID
+) -> ReviewAssignment:
+    scope = owned_review(db, review_id, reviewer_id)
+    project = db.scalar(
+        select(Project)
+        .where(Project.id == scope.project_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if project is None or not project.review_required:
+        raise HTTPException(status_code=409, detail="Project review is disabled")
+    return owned_review(db, review_id, reviewer_id, for_update=True)
+
+
 def require_review_version(review: ReviewAssignment, expected_version: int) -> None:
     if review.lock_version != expected_version:
         raise HTTPException(status_code=409, detail="Review version conflict")
@@ -285,7 +332,7 @@ def start_review(
     expected_version: int,
     ip_address: str | None,
 ) -> ReviewAssignment:
-    review = owned_review(db, review_id, reviewer_id, for_update=True)
+    review = lock_review_for_mutation(db, review_id, reviewer_id)
     require_review_version(review, expected_version)
     if review.status != ReviewAssignmentStatus.ASSIGNED.value:
         raise HTTPException(status_code=409, detail="Review cannot be started")
@@ -362,7 +409,7 @@ def add_review_comments(
     writes: list[ReviewCommentWrite],
     ip_address: str | None,
 ) -> ReviewAssignment:
-    review = owned_review(db, review_id, reviewer_id, for_update=True)
+    review = lock_review_for_mutation(db, review_id, reviewer_id)
     require_review_version(review, expected_version)
     require_active_review(review)
     validate_and_add_comments(db, review, writes)
@@ -410,7 +457,7 @@ def decide_review(
     writes: list[ReviewCommentWrite],
     ip_address: str | None,
 ) -> ReviewAssignment:
-    review = owned_review(db, review_id, reviewer_id, for_update=True)
+    review = lock_review_for_mutation(db, review_id, reviewer_id)
     require_review_version(review, expected_version)
     require_active_review(review)
     evaluation = db.scalar(
@@ -429,18 +476,31 @@ def decide_review(
         raise HTTPException(status_code=404, detail="Evaluation not found")
     if evaluation.status not in (EvaluationStatus.SUBMITTED, EvaluationStatus.REJECTED):
         raise HTTPException(status_code=409, detail="Evaluation is not ready for review")
+    if assignment.status is not AssignmentStatus.SUBMITTED:
+        raise HTTPException(status_code=409, detail="Annotation assignment is not reviewable")
+    task = db.scalar(
+        select(Task)
+        .where(Task.id == review.task_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if decision is ReviewDecision.RETURNED and task.status in (
+        TaskStatus.COMPLETED,
+        TaskStatus.CANCELLED,
+    ):
+        raise HTTPException(status_code=409, detail="Terminal task cannot be returned")
     validate_and_add_comments(db, review, writes)
-    previous = evaluation.status.value
+    previous = review.status
     now = utc_now()
     if decision is ReviewDecision.APPROVED:
         assignment.status = AssignmentStatus.APPROVED
-        new_status = ReviewDecision.APPROVED.value
     elif decision is ReviewDecision.REJECTED:
         evaluation.status = EvaluationStatus.REJECTED
         evaluation.rejected_at = now
         evaluation.lock_version += 1
         assignment.status = AssignmentStatus.SUBMITTED
-        new_status = ReviewDecision.REJECTED.value
     else:
         evaluation.status = EvaluationStatus.IN_PROGRESS
         evaluation.submitted_at = None
@@ -455,7 +515,6 @@ def decide_review(
             db.delete(existing_rejection)
         assignment.status = AssignmentStatus.RETURNED
         assignment.submitted_at = None
-        new_status = ReviewDecision.RETURNED.value
     review.status = ReviewAssignmentStatus.COMPLETED.value
     review.decision = decision.value
     review.completed_at = now
@@ -467,7 +526,7 @@ def decide_review(
         review,
         action=decision.value,
         previous_status=previous,
-        new_status=new_status,
+        new_status=review.status,
         comments_snapshot=snapshot,
     )
     recalculate_task_status(db, review.task_id)
@@ -523,6 +582,47 @@ def cancel_reviews_for_removed_member(
         record_audit_event(
             db,
             "review_cancelled_membership_removed",
+            True,
+            user_id=actor_id,
+            ip_address=ip_address,
+            details={"review_assignment_id": str(review.id), "reviewer_id": str(reviewer_id)},
+        )
+    return reviews
+
+
+def cancel_reviews_for_deactivated_reviewer(
+    db: Session,
+    *,
+    reviewer_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    ip_address: str | None,
+) -> list[ReviewAssignment]:
+    reviews = list(
+        db.scalars(
+            select(ReviewAssignment)
+            .where(
+                ReviewAssignment.reviewer_id == reviewer_id,
+                ReviewAssignment.status.in_(ACTIVE_REVIEW_STATUSES),
+            )
+            .order_by(ReviewAssignment.id)
+            .with_for_update()
+        )
+    )
+    for review in reviews:
+        previous = review.status
+        review.status = ReviewAssignmentStatus.CANCELLED.value
+        review.lock_version += 1
+        record_history(
+            db,
+            review,
+            action="cancelled",
+            previous_status=previous,
+            new_status=ReviewAssignmentStatus.CANCELLED.value,
+            comments_snapshot=comments_snapshot(db, review.id),
+        )
+        record_audit_event(
+            db,
+            "review_cancelled_account_deactivated",
             True,
             user_id=actor_id,
             ip_address=ip_address,

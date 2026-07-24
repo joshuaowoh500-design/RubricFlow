@@ -6,9 +6,9 @@ Phase Five places an auditable review boundary between annotation submission and
 
 When an evaluation is submitted for a project with `review_required=true`, the service automatically selects the eligible reviewer with the fewest active review assignments. Candidate ordering is deterministic when workloads tie. Automatic selection locks the organization row so concurrent submissions within one tenant do not select against the same stale workload snapshot.
 
-If no reviewer is available, the task remains `awaiting_review`. An Owner or organization Admin may assign it later with the manual endpoint or retry automatic assignment. A partial unique index allows only one `assigned` or `in_progress` review per evaluation. Completed and cancelled review rows remain as history, so a corrected resubmission creates a new review cycle without erasing the previous return.
+If no reviewer is available, the task remains `awaiting_review`. An Owner or organization Admin may assign it later with the manual endpoint or retry automatic assignment. A partial unique index allows only one `assigned` or `in_progress` review per evaluation. Completed and cancelled review rows remain as history, so a corrected resubmission creates a new review cycle without erasing the previous return. An approval or rejection is terminal for that evaluation and cannot be assigned another review cycle.
 
-Each review assignment stores the evaluation's submission time, so returned queue entries retain their original ordering context after the live evaluation reopens. Disabling review for a project cancels its active reviews before recalculating tasks, preventing stale reviewer work against tasks that can now complete directly.
+Each review assignment stores the evaluation's submission time and a complete immutable copy of the submitted evaluation presented to that reviewer. Returned queue entries retain their original ordering context, and earlier review details remain historically accurate after the live evaluation is corrected. Disabling review for a project is serialized with assignment and decision mutations, then cancels its active reviews before recalculating tasks. Deactivating a Reviewer account also cancels all of that reviewer's active work, allowing safe reassignment without restoring stale authority after reactivation.
 
 ## Lifecycle
 
@@ -31,7 +31,7 @@ A completed review records exactly one decision:
 
 Return comments are exposed read-only in the Annotator evaluation workspace so the correction request is actionable.
 
-Each mutation locks the review row and checks its version. Decisions also lock the evaluation and annotation assignment before updating them. A duplicate or stale action receives `409 Conflict` and cannot add a second decision.
+Rejection and return both require a reason. Each mutation locks the project and review rows and checks the review version. Decisions also lock the evaluation, annotation assignment, and task before updating them. A duplicate or stale action receives `409 Conflict` and cannot add a second decision. A return is rejected when another review has already completed the task, so terminal task work cannot be reopened.
 
 ## Task completion policies
 
@@ -50,7 +50,7 @@ Explicitly cancelled or completed tasks remain terminal.
 
 Review comments are append-only rows. A comment is either overall or linked to a criterion ID from the evaluation's immutable rubric snapshot. Unknown criterion IDs are rejected. There are no update or delete endpoints, and comments cannot be added after the review completes.
 
-History rows are also append-only. Assignment, start, approval, rejection, return, and automatic cancellation record the reviewer, timestamp, previous state, new state, and a decision-time snapshot of all review comments. Matching audit events are stored in the platform audit log.
+History rows are also append-only. Assignment, start, approval, rejection, return, and automatic cancellation record the reviewer, timestamp, previous review state, new state, and a decision-time snapshot of all review comments. The review assignment's evaluation snapshot separately preserves the exact submitted answers under review. Matching audit events are stored in the platform audit log.
 
 ## Known Phase Five boundaries
 

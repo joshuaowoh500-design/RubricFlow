@@ -37,16 +37,25 @@ class ReviewDecisionWrite(ReviewVersion):
     comments: list[ReviewCommentWrite] = Field(default_factory=list, max_length=100)
 
 
-class ReviewReturnWrite(ReviewDecisionWrite):
+class ReviewReasonWrite(ReviewDecisionWrite):
     reason: str = Field(min_length=1, max_length=10_000)
+    comments: list[ReviewCommentWrite] = Field(default_factory=list, max_length=99)
 
     @model_validator(mode="after")
     def include_reason(self):
         self.reason = self.reason.strip()
         if not self.reason:
-            raise ValueError("Return reason cannot be blank")
+            raise ValueError("Review reason cannot be blank")
         self.comments = [ReviewCommentWrite(comment=self.reason), *self.comments]
         return self
+
+
+class ReviewRejectWrite(ReviewReasonWrite):
+    pass
+
+
+class ReviewReturnWrite(ReviewReasonWrite):
+    pass
 
 
 class ReviewCommentRead(BaseModel):

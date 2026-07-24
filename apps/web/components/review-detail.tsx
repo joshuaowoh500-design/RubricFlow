@@ -3,7 +3,7 @@
 import type { ReviewDecision, ReviewDetail } from "@rubricflow/types";
 import { useCallback, useEffect, useState } from "react";
 
-import { apiRequest } from "../lib/auth";
+import { ApiError, apiRequest } from "../lib/auth";
 import { ReadOnlyEvaluationDetail } from "./evaluation-workspace";
 import { ErrorState, LoadingState } from "./request-state";
 import { ReviewActionDialog } from "./review-action-dialog";
@@ -51,10 +51,17 @@ export function ReviewDetailView({ reviewId }: { reviewId: string }) {
     if (!review || !action) return;
     setBusy(true); setError("");
     try {
-      const payload = action === "returned" ? { version: review.version, reason: returnReason, comments: validComments() } : { version: review.version, comments: validComments() };
+      const payload = action === "approved" ? { version: review.version, comments: validComments() } : { version: review.version, reason: returnReason, comments: validComments() };
       const updated = await apiRequest<ReviewDetail>(`/reviewer/reviews/${review.id}/${action === "returned" ? "return" : action === "approved" ? "approve" : "reject"}`, { method: "POST", body: JSON.stringify(payload) });
       setReview(updated); setPendingComments([]); setAction(null); setReturnReason("");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to record decision."); }
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        try { await load(); } catch { /* Keep the conflict as the actionable error. */ }
+        setError("This review changed before your decision was recorded. The latest state is shown.");
+      } else {
+        setError(cause instanceof Error ? cause.message : "Unable to record decision.");
+      }
+    }
     finally { setBusy(false); }
   }
 
@@ -67,7 +74,7 @@ export function ReviewDetailView({ reviewId }: { reviewId: string }) {
       {error ? <ErrorState message={error} /> : null}
       <ReadOnlyEvaluationDetail evaluation={review.evaluation} />
       <ReviewCommentEditor comments={pendingComments} criteria={review.evaluation.rubric.criteria} disabled={!active || busy} onChange={setPendingComments} onSave={saveComments} saving={busy} />
-      {active ? <div className="flex flex-wrap justify-end gap-3"><button className="rounded-lg border border-amber-700 px-4 py-2 text-amber-200" onClick={() => setAction("returned")} type="button">Return for correction</button><button className="rounded-lg border border-rose-700 px-4 py-2 text-rose-200" onClick={() => setAction("rejected")} type="button">Reject</button><button className="rounded-lg bg-emerald-500 px-4 py-2 font-semibold text-slate-950" onClick={() => setAction("approved")} type="button">Approve</button></div> : null}
+      {active ? <div className="flex flex-wrap justify-end gap-3"><button className="rounded-lg border border-amber-700 px-4 py-2 text-amber-200 disabled:opacity-50" disabled={busy} onClick={() => setAction("returned")} type="button">Return for correction</button><button className="rounded-lg border border-rose-700 px-4 py-2 text-rose-200 disabled:opacity-50" disabled={busy} onClick={() => setAction("rejected")} type="button">Reject</button><button className="rounded-lg bg-emerald-500 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50" disabled={busy} onClick={() => setAction("approved")} type="button">Approve</button></div> : null}
       <ReviewHistoryPanel comments={review.comments} history={review.history} />
       <ReviewActionDialog action={action} busy={busy} onCancel={() => setAction(null)} onConfirm={decide} onReasonChange={setReturnReason} reason={returnReason} />
     </div>

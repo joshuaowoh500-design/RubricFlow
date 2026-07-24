@@ -5,6 +5,7 @@ All endpoints use the existing HttpOnly cookie or Bearer-token authentication. R
 ## Reviewer accounts and organization membership
 
 - `POST /admin/reviewers` creates a Reviewer account. Body fields match Annotator creation: `email`, `username`, and `password`.
+- `PATCH /admin/users/{user_id}/status` cancels all active review assignments before a Reviewer account is deactivated.
 - `POST /admin/organizations/{organization_id}/members` adds the account with `membership_role: "reviewer"`.
 - `DELETE /admin/organizations/{organization_id}/members/{user_id}` deactivates membership and cancels that reviewer's active review assignments with history and audit records.
 
@@ -32,7 +33,7 @@ Query parameters:
 - `order`: `desc` (default) or `asc`;
 - `page` and `page_size` (maximum 100).
 
-`GET /reviewer/reviews/{review_id}` returns the immutable evaluation snapshot, responses, current comments, and complete review history.
+`GET /reviewer/reviews/{review_id}` returns the immutable submitted-evaluation snapshot owned by that review cycle, current comments, and complete review history. Later Annotator corrections do not rewrite an earlier cycle's responses.
 
 ## Review mutations
 
@@ -41,7 +42,7 @@ Every mutation includes the current review `version`.
 - `POST /reviewer/reviews/{review_id}/start` with `{ "version": 0 }`.
 - `POST /reviewer/reviews/{review_id}/comments` with `version` and a non-empty `comments` list.
 - `POST /reviewer/reviews/{review_id}/approve` with `version` and optional `comments`.
-- `POST /reviewer/reviews/{review_id}/reject` with `version` and optional `comments`.
+- `POST /reviewer/reviews/{review_id}/reject` with `version`, required `reason`, and optional criterion comments.
 - `POST /reviewer/reviews/{review_id}/return` with `version`, required `reason`, and optional criterion comments.
 
 A comment has `{ "criterion_id": "uuid-or-null", "comment": "text" }`. A null criterion means an overall comment. Returns preserve existing evaluation responses but require the annotator to submit again.
@@ -50,5 +51,5 @@ Expected errors:
 
 - `403` for the wrong account role;
 - non-disclosing `404` when the review is not owned by the current Reviewer or its membership is inactive;
-- `409` for a stale version, completed/cancelled review, duplicate active assignment, or evaluation not ready for review;
+- `409` for a stale version, completed/cancelled review, duplicate or terminal assignment, disabled project review, terminal-task return, or evaluation not ready for review;
 - `422` for self-review, blank comments/reasons, or a criterion outside the evaluation snapshot.

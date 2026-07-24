@@ -17,7 +17,6 @@ from rubricflow_api.domain_models import (
 )
 from rubricflow_api.domain_schemas import Page
 from rubricflow_api.evaluation_models import EvaluationSession
-from rubricflow_api.evaluation_service import evaluation_read
 from rubricflow_api.models import User
 from rubricflow_api.review_models import (
     ReviewAssignment,
@@ -33,6 +32,7 @@ from rubricflow_api.review_schemas import (
     ReviewDecisionWrite,
     ReviewDetail,
     ReviewQueueItem,
+    ReviewRejectWrite,
     ReviewReturnWrite,
     ReviewVersion,
 )
@@ -60,9 +60,6 @@ def assignment_read(review: ReviewAssignment) -> ReviewAssignmentRead:
 
 
 def review_detail(db: DbSession, review: ReviewAssignment) -> ReviewDetail:
-    evaluation = db.get(EvaluationSession, review.evaluation_id)
-    if evaluation is None:
-        raise HTTPException(status_code=404, detail="Evaluation not found")
     comments = list(
         db.scalars(
             select(ReviewComment)
@@ -79,7 +76,7 @@ def review_detail(db: DbSession, review: ReviewAssignment) -> ReviewDetail:
     )
     return ReviewDetail(
         **assignment_read(review).model_dump(),
-        evaluation=evaluation_read(db, evaluation),
+        evaluation=review.evaluation_snapshot,
         comments=comments,
         history=history,
     )
@@ -258,7 +255,7 @@ def approve(
 @reviewer_router.post("/reviews/{review_id}/reject", response_model=ReviewDetail)
 def reject(
     review_id: uuid.UUID,
-    payload: ReviewDecisionWrite,
+    payload: ReviewRejectWrite,
     request: Request,
     db: DbSession,
     reviewer: ReviewerUser,

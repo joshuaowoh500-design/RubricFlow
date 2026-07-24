@@ -60,6 +60,11 @@ def upgrade() -> None:
         sa.Column("decision", sa.String(length=24), nullable=True),
         sa.Column("lock_version", sa.Integer(), nullable=False),
         sa.Column(
+            "evaluation_snapshot",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+        ),
+        sa.Column(
             "assigned_at",
             sa.DateTime(timezone=True),
             server_default=sa.text("now()"),
@@ -81,6 +86,17 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "decision IS NULL OR decision IN ('approved', 'rejected', 'returned')",
             name="ck_review_assignment_decision",
+        ),
+        sa.CheckConstraint(
+            "(status IN ('assigned', 'in_progress') AND decision IS NULL "
+            "AND completed_at IS NULL) OR "
+            "(status = 'completed' AND decision IS NOT NULL AND completed_at IS NOT NULL) OR "
+            "(status = 'cancelled' AND decision IS NULL AND completed_at IS NULL)",
+            name="ck_review_assignment_lifecycle",
+        ),
+        sa.CheckConstraint(
+            "status <> 'in_progress' OR started_at IS NOT NULL",
+            name="ck_review_assignment_started",
         ),
         sa.CheckConstraint("lock_version >= 0", name="ck_review_assignment_lock_version"),
         sa.ForeignKeyConstraint(["annotator_id"], ["users.id"]),
@@ -118,6 +134,13 @@ def upgrade() -> None:
         ["evaluation_id"],
         unique=True,
         postgresql_where=sa.text("status IN ('assigned', 'in_progress')"),
+    )
+    op.create_index(
+        "uq_terminal_review_outcome",
+        "review_assignments",
+        ["evaluation_id"],
+        unique=True,
+        postgresql_where=sa.text("status = 'completed' AND decision IN ('approved', 'rejected')"),
     )
 
     op.create_table(
