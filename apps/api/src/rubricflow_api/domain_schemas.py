@@ -13,6 +13,7 @@ from rubricflow_api.domain_models import (
     CompletionPolicy,
     CriterionType,
     MembershipRole,
+    ProjectMembershipRole,
     ProjectStatus,
     ProjectType,
     RubricStatus,
@@ -109,6 +110,35 @@ class MembershipResponse(BaseModel):
     membership_role: MembershipRole
     is_active: bool
     created_at: datetime
+
+
+class MembershipRoleUpdate(StrictRequest):
+    membership_role: MembershipRole
+
+
+class ProjectMembershipCreate(StrictRequest):
+    user_id: uuid.UUID
+    project_role: ProjectMembershipRole
+
+
+class ProjectMembershipRoleUpdate(StrictRequest):
+    project_role: ProjectMembershipRole
+
+
+class ProjectMembershipResponse(BaseModel):
+    id: uuid.UUID
+    organization_id: uuid.UUID
+    project_id: uuid.UUID
+    user_id: uuid.UUID
+    display_name: str
+    username: str
+    email: str
+    account_role: str
+    project_role: ProjectMembershipRole
+    account_status: str
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
 
 
 class ProjectCreate(StrictRequest):

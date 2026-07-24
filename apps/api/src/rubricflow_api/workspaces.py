@@ -3,10 +3,11 @@ from __future__ import annotations
 import math
 import uuid
 from copy import deepcopy
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from rubricflow_api.assignment_services import (
@@ -22,6 +23,8 @@ from rubricflow_api.domain_models import (
     Organization,
     OrganizationMembership,
     Project,
+    ProjectMembership,
+    ProjectMembershipRole,
     ProjectStatus,
     Rubric,
     RubricCriterion,
@@ -44,10 +47,14 @@ from rubricflow_api.domain_schemas import (
     CriterionUpdate,
     MembershipCreate,
     MembershipResponse,
+    MembershipRoleUpdate,
     OrganizationCreate,
     OrganizationResponse,
     Page,
     ProjectCreate,
+    ProjectMembershipCreate,
+    ProjectMembershipResponse,
+    ProjectMembershipRoleUpdate,
     ProjectResponse,
     ProjectSettingsUpdate,
     ProjectStatusUpdate,
@@ -277,6 +284,85 @@ def eligible_annotator(db: DbSession, organization_id: uuid.UUID, user_id: uuid.
     return user
 
 
+def user_role_for_membership(role: MembershipRole) -> UserRole:
+    return {
+        MembershipRole.ANNOTATOR: UserRole.ANNOTATOR,
+        MembershipRole.REVIEWER: UserRole.REVIEWER,
+        MembershipRole.ADMIN: UserRole.ADMIN,
+        MembershipRole.OWNER: UserRole.ADMIN,
+    }[role]
+
+
+def user_role_for_project_membership(role: ProjectMembershipRole) -> UserRole:
+    return {
+        ProjectMembershipRole.ANNOTATOR: UserRole.ANNOTATOR,
+        ProjectMembershipRole.REVIEWER: UserRole.REVIEWER,
+        ProjectMembershipRole.ADMIN: UserRole.ADMIN,
+    }[role]
+
+
+def project_role_for_organization_membership(
+    role: MembershipRole,
+) -> ProjectMembershipRole:
+    return {
+        MembershipRole.ANNOTATOR: ProjectMembershipRole.ANNOTATOR,
+        MembershipRole.REVIEWER: ProjectMembershipRole.REVIEWER,
+        MembershipRole.ADMIN: ProjectMembershipRole.ADMIN,
+        MembershipRole.OWNER: ProjectMembershipRole.ADMIN,
+    }[role]
+
+
+def project_membership_response(db: DbSession, membership: ProjectMembership) -> dict[str, Any]:
+    user = db.get(User, membership.user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Project member not found")
+    return {
+        "id": membership.id,
+        "organization_id": membership.organization_id,
+        "project_id": membership.project_id,
+        "user_id": membership.user_id,
+        "display_name": user.display_name,
+        "username": user.username,
+        "email": user.email,
+        "account_role": user.role.value,
+        "project_role": membership.project_role,
+        "account_status": "active" if user.is_active else "inactive",
+        "is_active": membership.is_active,
+        "created_at": membership.created_at,
+        "updated_at": membership.updated_at,
+    }
+
+
+def project_member_has_active_work(db: DbSession, membership: ProjectMembership) -> bool:
+    if membership.project_role is ProjectMembershipRole.ANNOTATOR:
+        active_assignment = db.scalar(
+            select(TaskAssignment.id)
+            .join(Task, Task.id == TaskAssignment.task_id)
+            .where(
+                Task.project_id == membership.project_id,
+                TaskAssignment.annotator_id == membership.user_id,
+                TaskAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
+            )
+            .limit(1)
+        )
+        return active_assignment is not None
+    if membership.project_role is ProjectMembershipRole.REVIEWER:
+        from rubricflow_api.review_models import ReviewAssignment
+        from rubricflow_api.review_service import ACTIVE_REVIEW_STATUSES
+
+        active_review = db.scalar(
+            select(ReviewAssignment.id)
+            .where(
+                ReviewAssignment.project_id == membership.project_id,
+                ReviewAssignment.reviewer_id == membership.user_id,
+                ReviewAssignment.status.in_(ACTIVE_REVIEW_STATUSES),
+            )
+            .limit(1)
+        )
+        return active_review is not None
+    return False
+
+
 def make_task(project: Project, payload: TaskCreate, creator_id: uuid.UUID) -> Task:
     return Task(
         organization_id=project.organization_id,
@@ -403,12 +489,7 @@ def add_member(
             detail="Only an organization owner may grant ownership",
         )
     user = db.get(User, payload.user_id)
-    expected_role = {
-        MembershipRole.ANNOTATOR: UserRole.ANNOTATOR,
-        MembershipRole.REVIEWER: UserRole.REVIEWER,
-        MembershipRole.ADMIN: UserRole.ADMIN,
-        MembershipRole.OWNER: UserRole.ADMIN,
-    }[payload.membership_role]
+    expected_role = user_role_for_membership(payload.membership_role)
     if user is None or not user.is_active or user.role is not expected_role:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="User role is incompatible"
@@ -445,6 +526,103 @@ def add_member(
     db.commit()
     db.refresh(membership)
     return membership
+
+
+@router.patch(
+    "/organizations/{organization_id}/members/{user_id}",
+    response_model=MembershipResponse,
+)
+def update_member_role(
+    organization_id: uuid.UUID,
+    user_id: uuid.UUID,
+    payload: MembershipRoleUpdate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> OrganizationMembership:
+    actor_membership = manager_membership(db, organization_id, admin.id)
+    target = db.scalar(
+        select(OrganizationMembership)
+        .where(
+            OrganizationMembership.organization_id == organization_id,
+            OrganizationMembership.user_id == user_id,
+            OrganizationMembership.is_active.is_(True),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if target is None:
+        raise HTTPException(status_code=404, detail="Member not found")
+    if target.membership_role is payload.membership_role:
+        return target
+    ownership_change = (
+        target.membership_role is MembershipRole.OWNER
+        or payload.membership_role is MembershipRole.OWNER
+    )
+    if ownership_change and actor_membership.membership_role is not MembershipRole.OWNER:
+        raise HTTPException(
+            status_code=403,
+            detail="Only an organization owner may grant or remove ownership",
+        )
+    if target.membership_role is MembershipRole.OWNER:
+        db.scalar(select(Organization).where(Organization.id == organization_id).with_for_update())
+        active_owner_count = (
+            db.scalar(
+                select(func.count())
+                .select_from(OrganizationMembership)
+                .join(User, User.id == OrganizationMembership.user_id)
+                .where(
+                    OrganizationMembership.organization_id == organization_id,
+                    OrganizationMembership.membership_role == MembershipRole.OWNER,
+                    OrganizationMembership.is_active.is_(True),
+                    User.id != target.user_id,
+                    User.is_active.is_(True),
+                    User.deleted_at.is_(None),
+                )
+            )
+            or 0
+        )
+        if active_owner_count == 0:
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot change the final active organization owner",
+            )
+    user = db.get(User, user_id)
+    if (
+        user is None
+        or not user.is_active
+        or user.role is not user_role_for_membership(payload.membership_role)
+    ):
+        raise HTTPException(status_code=400, detail="User role is incompatible")
+    previous_role = target.membership_role
+    target.membership_role = payload.membership_role
+    db.execute(
+        update(ProjectMembership)
+        .where(
+            ProjectMembership.organization_id == organization_id,
+            ProjectMembership.user_id == user_id,
+            ProjectMembership.is_active.is_(True),
+        )
+        .values(
+            project_role=project_role_for_organization_membership(payload.membership_role),
+            updated_at=datetime.now(UTC),
+        )
+    )
+    audit(
+        db,
+        request,
+        admin.id,
+        "organization_member_role_changed",
+        {
+            "organization_id": str(organization_id),
+            "user_id": str(user_id),
+            "previous_role": previous_role.value,
+            "new_role": payload.membership_role.value,
+        },
+    )
+    db.commit()
+    db.refresh(target)
+    return target
 
 
 @router.get("/organizations/{organization_id}/members", response_model=Page[MembershipResponse])
@@ -500,16 +678,24 @@ def remove_member(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only an organization owner may remove an owner",
             )
-        active_owner_count = db.scalar(
-            select(func.count())
-            .select_from(OrganizationMembership)
-            .where(
-                OrganizationMembership.organization_id == organization_id,
-                OrganizationMembership.membership_role == MembershipRole.OWNER,
-                OrganizationMembership.is_active.is_(True),
+        db.scalar(select(Organization).where(Organization.id == organization_id).with_for_update())
+        active_owner_count = (
+            db.scalar(
+                select(func.count())
+                .select_from(OrganizationMembership)
+                .join(User, User.id == OrganizationMembership.user_id)
+                .where(
+                    OrganizationMembership.organization_id == organization_id,
+                    OrganizationMembership.membership_role == MembershipRole.OWNER,
+                    OrganizationMembership.is_active.is_(True),
+                    User.id != target.user_id,
+                    User.is_active.is_(True),
+                    User.deleted_at.is_(None),
+                )
             )
+            or 0
         )
-        if active_owner_count == 1:
+        if active_owner_count == 0:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Cannot remove the final active organization owner",
@@ -536,6 +722,15 @@ def remove_member(
             actor_id=admin.id,
             ip_address=request.client.host if request.client else None,
         )
+    db.execute(
+        update(ProjectMembership)
+        .where(
+            ProjectMembership.organization_id == organization_id,
+            ProjectMembership.user_id == user_id,
+            ProjectMembership.is_active.is_(True),
+        )
+        .values(is_active=False, updated_at=datetime.now(UTC))
+    )
     target.is_active = False
     audit(
         db,
@@ -610,7 +805,82 @@ def get_project(project_id: uuid.UUID, db: DbSession, admin: AdminUser) -> Proje
     return managed_project(db, project_id, admin.id)
 
 
-@router.get("/projects/{project_id}/members", response_model=Page[MembershipResponse])
+@router.post(
+    "/projects/{project_id}/members",
+    response_model=ProjectMembershipResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_project_member(
+    project_id: uuid.UUID,
+    payload: ProjectMembershipCreate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> dict[str, Any]:
+    project = managed_project(db, project_id, admin.id)
+    user = db.get(User, payload.user_id)
+    organization_membership = db.scalar(
+        select(OrganizationMembership).where(
+            OrganizationMembership.organization_id == project.organization_id,
+            OrganizationMembership.user_id == payload.user_id,
+            OrganizationMembership.is_active.is_(True),
+        )
+    )
+    if (
+        user is None
+        or not user.is_active
+        or organization_membership is None
+        or user.role is not user_role_for_project_membership(payload.project_role)
+        or project_role_for_organization_membership(organization_membership.membership_role)
+        is not payload.project_role
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Project member must have a compatible active organization membership",
+        )
+    existing = db.scalar(
+        select(ProjectMembership).where(
+            ProjectMembership.project_id == project_id,
+            ProjectMembership.user_id == payload.user_id,
+        )
+    )
+    if existing is not None:
+        if existing.is_active:
+            raise HTTPException(status_code=409, detail="Project member already exists")
+        existing.is_active = True
+        existing.project_role = payload.project_role
+        existing.updated_at = datetime.now(UTC)
+        membership = existing
+    else:
+        membership = ProjectMembership(
+            organization_id=project.organization_id,
+            project_id=project.id,
+            user_id=payload.user_id,
+            project_role=payload.project_role,
+        )
+        db.add(membership)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Project member already exists") from None
+    audit(
+        db,
+        request,
+        admin.id,
+        "project_member_added",
+        {
+            "project_id": str(project_id),
+            "user_id": str(payload.user_id),
+            "project_role": payload.project_role.value,
+        },
+    )
+    db.commit()
+    db.refresh(membership)
+    return project_membership_response(db, membership)
+
+
+@router.get("/projects/{project_id}/members", response_model=Page[ProjectMembershipResponse])
 def list_project_members(
     project_id: uuid.UUID,
     db: DbSession,
@@ -618,22 +888,127 @@ def list_project_members(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
 ) -> dict[str, Any]:
-    project = managed_project(db, project_id, admin.id)
+    managed_project(db, project_id, admin.id)
     filters = (
-        OrganizationMembership.organization_id == project.organization_id,
-        OrganizationMembership.is_active.is_(True),
+        ProjectMembership.project_id == project_id,
+        ProjectMembership.is_active.is_(True),
     )
-    total = db.scalar(select(func.count()).select_from(OrganizationMembership).where(*filters)) or 0
-    items = list(
+    total = db.scalar(select(func.count()).select_from(ProjectMembership).where(*filters)) or 0
+    memberships = list(
         db.scalars(
-            select(OrganizationMembership)
+            select(ProjectMembership)
             .where(*filters)
-            .order_by(OrganizationMembership.created_at)
+            .order_by(ProjectMembership.created_at)
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
     )
-    return page_result(items, page, page_size, total)
+    return page_result(
+        [project_membership_response(db, membership) for membership in memberships],
+        page,
+        page_size,
+        total,
+    )
+
+
+@router.patch(
+    "/projects/{project_id}/members/{user_id}",
+    response_model=ProjectMembershipResponse,
+)
+def update_project_member_role(
+    project_id: uuid.UUID,
+    user_id: uuid.UUID,
+    payload: ProjectMembershipRoleUpdate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> dict[str, Any]:
+    project = managed_project(db, project_id, admin.id)
+    membership = db.scalar(
+        select(ProjectMembership)
+        .where(
+            ProjectMembership.project_id == project_id,
+            ProjectMembership.user_id == user_id,
+            ProjectMembership.is_active.is_(True),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if membership is None:
+        raise HTTPException(status_code=404, detail="Project member not found")
+    user = db.get(User, user_id)
+    organization_membership = db.scalar(
+        select(OrganizationMembership).where(
+            OrganizationMembership.organization_id == project.organization_id,
+            OrganizationMembership.user_id == user_id,
+            OrganizationMembership.is_active.is_(True),
+        )
+    )
+    if (
+        user is None
+        or not user.is_active
+        or organization_membership is None
+        or user.role is not user_role_for_project_membership(payload.project_role)
+        or project_role_for_organization_membership(organization_membership.membership_role)
+        is not payload.project_role
+    ):
+        raise HTTPException(status_code=400, detail="User role is incompatible")
+    previous_role = membership.project_role
+    membership.project_role = payload.project_role
+    membership.updated_at = datetime.now(UTC)
+    audit(
+        db,
+        request,
+        admin.id,
+        "project_member_role_changed",
+        {
+            "project_id": str(project_id),
+            "user_id": str(user_id),
+            "previous_role": previous_role.value,
+            "new_role": payload.project_role.value,
+        },
+    )
+    db.commit()
+    db.refresh(membership)
+    return project_membership_response(db, membership)
+
+
+@router.delete("/projects/{project_id}/members/{user_id}", status_code=204)
+def remove_project_member(
+    project_id: uuid.UUID,
+    user_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> None:
+    managed_project(db, project_id, admin.id)
+    membership = db.scalar(
+        select(ProjectMembership)
+        .where(
+            ProjectMembership.project_id == project_id,
+            ProjectMembership.user_id == user_id,
+            ProjectMembership.is_active.is_(True),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if membership is None:
+        raise HTTPException(status_code=404, detail="Project member not found")
+    if project_member_has_active_work(db, membership):
+        raise HTTPException(
+            status_code=409,
+            detail="Project membership cannot be removed while active work remains",
+        )
+    membership.is_active = False
+    membership.updated_at = datetime.now(UTC)
+    audit(
+        db,
+        request,
+        admin.id,
+        "project_member_removed",
+        {"project_id": str(project_id), "user_id": str(user_id)},
+    )
+    db.commit()
 
 
 @router.patch("/projects/{project_id}/status", response_model=ProjectResponse)

@@ -3,9 +3,9 @@
 import type {
   AdminEvaluationSummary,
   Assignment,
-  OrganizationMembership,
   Page,
   Project,
+  ProjectMembership,
   ProjectStatus,
   Rubric,
   RubricCriterion,
@@ -31,7 +31,7 @@ export default function ProjectDetailPage() {
   const projectId = useParams<{ projectId: string }>().projectId;
   const [section, setSection] = useState<Section>("Overview");
   const [project, setProject] = useState<Project | null>(null);
-  const [members, setMembers] = useState<OrganizationMembership[]>([]);
+  const [members, setMembers] = useState<ProjectMembership[]>([]);
   const [rubrics, setRubrics] = useState<Rubric[]>([]);
   const [batches, setBatches] = useState<TaskBatch[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -45,7 +45,7 @@ export default function ProjectDetailPage() {
       .then(async (loadedProject) => {
         setProject(loadedProject);
         const [memberPage, loadedRubrics, loadedBatches, taskPage, assignmentPage, evaluationPage] = await Promise.all([
-          apiRequest<Page<OrganizationMembership>>(`/admin/organizations/${loadedProject.organization_id}/members`),
+          apiRequest<Page<ProjectMembership>>(`/admin/projects/${projectId}/members`),
           apiRequest<Rubric[]>(`/admin/projects/${projectId}/rubrics`),
           apiRequest<TaskBatch[]>(`/admin/projects/${projectId}/batches`),
           apiRequest<Page<Task>>(`/admin/projects/${projectId}/tasks`),
@@ -92,9 +92,9 @@ function Overview({ project, onChange }: { project: Project; onChange: (project:
   return <section><h2 className="text-xl font-semibold">Overview</h2><p className="mt-2 text-slate-400">{project.description || "No description provided."}</p><label className="mt-6 block max-w-xs text-sm text-slate-300">Lifecycle status<select className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" value={project.status} onChange={(event) => changeStatus(event.target.value as ProjectStatus)}>{["draft", "active", "paused", "completed", "archived"].map((value) => <option key={value}>{value}</option>)}</select></label><ProjectCompletionSettings project={project} onChange={onChange} onSave={(settings) => apiRequest<Project>(`/admin/projects/${project.id}/settings`, { method: "PATCH", body: JSON.stringify(settings) })} /></section>;
 }
 
-function MemberList({ members }: { members: OrganizationMembership[] }) {
-  if (!members.length) return <EmptyState title="No members" detail="Add organization members before assigning work." />;
-  return <div className="space-y-2">{members.map((member) => <div className="rounded-lg border border-slate-800 p-4" key={member.id}><p className="font-mono text-sm">{member.user_id}</p><p className="mt-1 text-xs uppercase text-slate-400">{member.membership_role}</p></div>)}</div>;
+function MemberList({ members }: { members: ProjectMembership[] }) {
+  if (!members.length) return <EmptyState title="No project members" detail="Use Workforce management to add eligible organization members to this project." />;
+  return <div className="grid gap-3 sm:grid-cols-2">{members.map((member) => <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4" key={member.id}><p className="font-semibold">{member.display_name}</p><p className="mt-1 text-sm text-slate-300">@{member.username}</p><p className="mt-1 text-sm text-slate-400">{member.email}</p><div className="mt-3 flex gap-2 text-xs uppercase tracking-wide"><span className="rounded-full bg-slate-800 px-2 py-1">{member.project_role}</span><span className={`rounded-full px-2 py-1 ${member.account_status === "active" ? "bg-emerald-950 text-emerald-300" : "bg-amber-950 text-amber-300"}`}>{member.account_status}</span></div></div>)}</div>;
 }
 
 function Rubrics({ projectId, initialRubrics }: { projectId: string; initialRubrics: Rubric[] }) {
@@ -173,9 +173,9 @@ function Tasks({ projectId, tasks, onCreate }: { projectId: string; tasks: Task[
   return <section><form className="grid gap-3 rounded-xl border border-slate-800 p-5" onSubmit={submit}><input aria-label="Task external ID" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" placeholder="External ID" value={externalId} onChange={(event) => setExternalId(event.target.value)} /><textarea aria-label="Source payload JSON" className="min-h-28 rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-sm" value={payload} onChange={(event) => setPayload(event.target.value)} /><textarea aria-label="Metadata JSON" className="min-h-20 rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-sm" value={metadata} onChange={(event) => setMetadata(event.target.value)} />{error ? <p role="alert" className="text-sm text-rose-300">{error}</p> : null}<button className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950">Create task</button></form><div className="mt-5">{tasks.length ? tasks.map((task) => <div className="flex items-center justify-between border-b border-slate-800 p-3" key={task.id}><span>{task.external_id}</span><TaskStatusBadge status={task.status} /></div>) : <EmptyState title="No tasks" detail="Create an individual task or use the JSON bulk API." />}</div></section>;
 }
 
-function Assignments({ projectId, assignments, tasks, members, onCreate }: { projectId: string; assignments: Assignment[]; tasks: Task[]; members: OrganizationMembership[]; onCreate: (assignment: Assignment) => void }) {
+function Assignments({ projectId, assignments, tasks, members, onCreate }: { projectId: string; assignments: Assignment[]; tasks: Task[]; members: ProjectMembership[]; onCreate: (assignment: Assignment) => void }) {
   const [taskId, setTaskId] = useState(""); const [annotatorId, setAnnotatorId] = useState("");
   async function submit(event: FormEvent) { event.preventDefault(); if (!taskId || !annotatorId) return; onCreate(await apiRequest<Assignment>(`/admin/tasks/${taskId}/assignments`, { method: "POST", body: JSON.stringify({ annotator_id: annotatorId }) })); }
-  const annotators = members.filter((member) => member.membership_role === "annotator");
-  return <section><form className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]" onSubmit={submit}><select aria-label="Task" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" value={taskId} onChange={(event) => setTaskId(event.target.value)}><option value="">Select task</option>{tasks.map((task) => <option key={task.id} value={task.id}>{task.external_id}</option>)}</select><select aria-label="Annotator" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" value={annotatorId} onChange={(event) => setAnnotatorId(event.target.value)}><option value="">Select annotator</option>{annotators.map((member) => <option key={member.id} value={member.user_id}>{member.user_id}</option>)}</select><button className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950">Assign</button></form><div className="mt-5">{assignments.length ? assignments.map((assignment) => <p className="border-b border-slate-800 p-3" key={assignment.id}>{assignment.task_id} · {assignment.status}</p>) : <EmptyState title="No assignments" detail="Assign a project task to an active annotator member." />}</div><p className="sr-only">{projectId}</p></section>;
+  const annotators = members.filter((member) => member.project_role === "annotator" && member.account_status === "active");
+  return <section><form className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]" onSubmit={submit}><select aria-label="Task" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" value={taskId} onChange={(event) => setTaskId(event.target.value)}><option value="">Select task</option>{tasks.map((task) => <option key={task.id} value={task.id}>{task.external_id}</option>)}</select><select aria-label="Annotator" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" value={annotatorId} onChange={(event) => setAnnotatorId(event.target.value)}><option value="">Select annotator</option>{annotators.map((member) => <option key={member.id} value={member.user_id}>{member.display_name} · @{member.username} · {member.email}</option>)}</select><button className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950">Assign</button></form><div className="mt-5">{assignments.length ? assignments.map((assignment) => <p className="border-b border-slate-800 p-3" key={assignment.id}>{tasks.find((task) => task.id === assignment.task_id)?.external_id ?? "Task"} · {assignment.status}</p>) : <EmptyState title="No assignments" detail="Assign a project task to an active annotator member." />}</div><p className="sr-only">{projectId}</p></section>;
 }

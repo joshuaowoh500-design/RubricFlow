@@ -50,6 +50,9 @@ async function request<T>(path: string, init?: RequestInit, retry = true): Promi
   if (!response.ok) {
     throw new ApiError(await parseError(response), response.status);
   }
+  if (response.status === 204) {
+    return undefined as T;
+  }
   return response.json() as Promise<T>;
 }
 

@@ -6,6 +6,7 @@ export type UserRole = "admin" | "annotator" | "reviewer";
 
 export type AuthenticatedUser = {
   id: string;
+  display_name: string;
   email: string;
   username: string;
   role: UserRole;
@@ -32,6 +33,7 @@ export type Page<T> = {
 };
 
 export type MembershipRole = "owner" | "admin" | "annotator" | "reviewer";
+export type ProjectMembershipRole = "admin" | "annotator" | "reviewer";
 export type ProjectStatus = "draft" | "active" | "paused" | "completed" | "archived";
 export type CompletionPolicy = "all_assigned" | "minimum_required" | "first_valid_submission";
 export type RubricStatus = "draft" | "published" | "archived";
@@ -86,6 +88,55 @@ export type OrganizationMembership = {
   membership_role: MembershipRole;
   is_active: boolean;
   created_at: string;
+};
+
+export type WorkforceOrganizationMembership = {
+  id: string;
+  organization_id: string;
+  organization_name: string;
+  membership_role: MembershipRole;
+  is_active: boolean;
+};
+
+export type WorkforceProjectMembership = {
+  id: string;
+  organization_id: string;
+  project_id: string;
+  project_name: string;
+  project_role: ProjectMembershipRole;
+  is_active: boolean;
+};
+
+export type WorkforceUser = {
+  id: string;
+  display_name: string;
+  email: string;
+  username: string;
+  role: UserRole;
+  account_status: "active" | "inactive" | "removed";
+  is_active: boolean;
+  is_verified: boolean;
+  created_at: string;
+  updated_at: string;
+  last_login_at: string | null;
+  organization_memberships: WorkforceOrganizationMembership[];
+  project_memberships: WorkforceProjectMembership[];
+};
+
+export type ProjectMembership = {
+  id: string;
+  organization_id: string;
+  project_id: string;
+  user_id: string;
+  display_name: string;
+  username: string;
+  email: string;
+  account_role: UserRole;
+  project_role: ProjectMembershipRole;
+  account_status: "active" | "inactive";
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
 };
 
 export type Project = {

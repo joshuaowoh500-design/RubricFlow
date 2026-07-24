@@ -2,6 +2,34 @@
 
 All endpoints use the existing HttpOnly cookie or Bearer-token authentication. Request bodies reject unknown fields. Reviewer endpoints require a `reviewer` account and an active Reviewer membership in the review's organization.
 
+## Admin workforce management
+
+`GET /admin/users` returns an organization-scoped paginated workforce directory.
+It supports `organization_id`, `project_id`, `search`, `role`,
+`organization_role`, `project_role`, `status`, `page`, and `page_size`. Results
+include display name, username, email, account role/status, and organization and
+project memberships. Users outside the acting Admin's complete managed scope are
+not disclosed.
+
+- `POST /admin/users` creates an Annotator, Reviewer, or Organization Admin and
+  its initial organization membership.
+- `PATCH /admin/users/{user_id}` edits display name, username, or email.
+- `PATCH /admin/users/{user_id}/role` changes the account role and compatible
+  membership roles when no active work remains.
+- `PATCH /admin/users/{user_id}/status` activates or deactivates an account.
+- `DELETE /admin/users/{user_id}` soft-removes a previously deactivated account.
+- Organization membership supports `POST`, role `PATCH`, and `DELETE` under
+  `/admin/organizations/{organization_id}/members`.
+- Project membership supports `GET`, `POST`, role `PATCH`, and `DELETE` under
+  `/admin/projects/{project_id}/members`.
+
+Ownership changes require an active Owner, the final Owner is protected, project
+membership removal is blocked by active work, and cross-organization access
+returns a non-disclosing `404`. Dormant memberships remain discoverable only to
+Admins whose managed scope fully contains the account, which permits safe UI
+re-addition without disclosing another organization's users. See
+[Admin workforce management](workforce-management.md).
+
 ## Authentication session endpoints
 
 - `POST /auth/login` creates access and rotating refresh cookies.

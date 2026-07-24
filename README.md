@@ -74,7 +74,7 @@ Then bootstrap the initial Admin:
 python -m rubricflow_api.bootstrap_admin
 ```
 
-Open <http://localhost:3000/login>. Public registration is disabled; Admins create Annotator and Reviewer accounts through `POST /admin/annotators` and `POST /admin/reviewers`.
+Open <http://localhost:3000/login>. Public registration is disabled. After the initial Admin bootstrap, create and manage Annotator, Reviewer, and additional Organization Admin accounts from <http://localhost:3000/admin/workforce>.
 
 After signing in, an Admin can create an organization at <http://localhost:3000/admin/organizations>, create its first project, define and publish an ordered rubric, add task inventory, and assign tasks to active Annotator members. Annotators see only their own queue at <http://localhost:3000/annotator>; opening an assignment starts or resumes its snapshot-backed evaluation. Active Reviewer members receive submitted work at <http://localhost:3000/reviewer>, where they can approve, reject, or return it for correction. Submitted and rejected results also appear in the project's **Evaluations** section for read-only inspection.
 
@@ -115,3 +115,5 @@ See [Evaluation engine](docs/evaluation-engine.md) for snapshots, response stora
 See [Phase 4.5 stabilization and completion policy](docs/stabilization-and-completion-policy.md) for rubric publishing, annotation thresholds, valid outcomes, and the `awaiting_review` transition.
 
 See [Reviewer workflow](docs/reviewer-workflow.md) and the [API reference](docs/api.md) for review assignment, RBAC, queues, decisions, immutable comments/history, and task transitions.
+
+See [Admin workforce management](docs/workforce-management.md) for the Phase 5.5 Milestone 1 account lifecycle, organization and project memberships, identity display, and authorization boundaries.

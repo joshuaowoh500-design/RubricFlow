@@ -68,6 +68,7 @@ def create_user(db: Session):
         is_active: bool = True,
     ) -> User:
         user = User(
+            display_name=username.replace("-", " ").replace(".", " ").title(),
             email=email.casefold(),
             username=username.casefold(),
             password_hash=hash_password(password),
