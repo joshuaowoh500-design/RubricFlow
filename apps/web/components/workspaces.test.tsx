@@ -47,8 +47,8 @@ describe("Phase Three workspace components", () => {
       />,
     );
     expect(screen.getByText("Accuracy")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Criterion name is required");
+    fireEvent.click(screen.getByRole("button", { name: "Add criterion" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Criterion title is required");
   });
 
   it("renders the annotator task queue", () => {

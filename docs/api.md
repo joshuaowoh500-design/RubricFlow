@@ -46,6 +46,28 @@ does not trust or persist client-provided checklist state. Cross-organization
 project identifiers return a non-disclosing `404`. See
 [Organization and project onboarding](project-onboarding.md).
 
+## Rubric builder
+
+- `POST /admin/projects/{project_id}/rubrics` creates a new draft rubric.
+- `PATCH /admin/projects/{project_id}/rubrics/{rubric_id}` updates draft
+  rubric-level settings and normalized instructions.
+- Criterion `POST`, `GET`, `PATCH`, and `DELETE` operations live under
+  `/admin/projects/{project_id}/rubrics/{rubric_id}/criteria`.
+- `POST /admin/projects/{project_id}/rubrics/{rubric_id}/criteria/reorder`
+  requires each current criterion exactly once.
+- `POST /admin/rubrics/{rubric_id}/publish` validates the complete rubric and
+  makes the version immutable.
+- `POST /admin/rubrics/{rubric_id}/versions` deep-clones a version and its
+  criteria into a new draft.
+- `POST /admin/rubrics/{rubric_id}/archive` archives a published version under
+  the existing active-assignment safeguard.
+
+Criterion create, update, and publish share type-aware validation for numeric
+bounds, select options, supporting-comment rules, exclusive options, maximum
+selections, and final rationale. Published and archived mutations return `409`.
+Cross-organization identifiers return a non-disclosing `404`. See
+[Complete rubric builder](rubric-builder.md).
+
 ## Authentication session endpoints
 
 - `POST /auth/login` creates access and rotating refresh cookies.

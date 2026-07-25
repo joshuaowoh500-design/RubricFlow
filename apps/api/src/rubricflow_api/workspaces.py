@@ -246,6 +246,8 @@ def rubric_publish_errors(db: DbSession, rubric: Rubric) -> list[str]:
         try:
             ensure_criterion_configuration(
                 criterion.criterion_type,
+                criterion.minimum_score,
+                criterion.maximum_score,
                 criterion.allowed_options,
                 criterion.configuration or {},
             )
@@ -256,6 +258,31 @@ def rubric_publish_errors(db: DbSession, rubric: Rubric) -> list[str]:
     if final_rationale_count > 1:
         errors.append("Rubric may contain at most one final rationale criterion")
     return errors
+
+
+def require_unique_final_rationale(
+    db: DbSession,
+    rubric_id: uuid.UUID,
+    configuration: dict,
+    *,
+    criterion_id: uuid.UUID | None = None,
+) -> None:
+    from rubricflow_api.evaluation_schemas import CriterionConfiguration
+
+    configured = CriterionConfiguration.model_validate(configuration)
+    if not configured.is_final_rationale:
+        return
+    query = select(RubricCriterion).where(RubricCriterion.rubric_id == rubric_id)
+    if criterion_id is not None:
+        query = query.where(RubricCriterion.id != criterion_id)
+    if any(
+        CriterionConfiguration.model_validate(item.configuration or {}).is_final_rationale
+        for item in db.scalars(query)
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Rubric may contain at most one final rationale criterion",
+        )
 
 
 def checked_batch(db: DbSession, project_id: uuid.UUID, batch_id: uuid.UUID | None) -> None:
@@ -1338,6 +1365,7 @@ def create_criterion(
 ) -> RubricCriterion:
     _, rubric = project_rubric(db, project_id, rubric_id, admin.id, for_update=True)
     require_draft_rubric(rubric)
+    require_unique_final_rationale(db, rubric.id, payload.configuration)
     criterion = RubricCriterion(rubric_id=rubric.id, **payload.model_dump())
     db.add(criterion)
     try:
@@ -1400,11 +1428,19 @@ def update_criterion(
     try:
         ensure_criterion_configuration(
             values.get("criterion_type", criterion.criterion_type),
+            minimum,
+            maximum,
             values.get("allowed_options", criterion.allowed_options),
             values.get("configuration", criterion.configuration),
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+    require_unique_final_rationale(
+        db,
+        rubric.id,
+        values.get("configuration", criterion.configuration),
+        criterion_id=criterion.id,
+    )
     for key, value in values.items():
         setattr(criterion, key, value)
     audit(db, request, admin.id, "rubric_criterion_updated", {"criterion_id": str(criterion.id)})
@@ -1433,7 +1469,27 @@ def delete_criterion(
     )
     if criterion is None:
         raise HTTPException(status_code=404, detail="Criterion not found")
+    remaining = list(
+        db.scalars(
+            select(RubricCriterion)
+            .where(
+                RubricCriterion.rubric_id == rubric_id,
+                RubricCriterion.id != criterion_id,
+            )
+            .order_by(RubricCriterion.display_order)
+        )
+    )
     db.delete(criterion)
+    db.flush()
+    temporary_base = max(
+        (item.display_order for item in remaining),
+        default=0,
+    ) + len(remaining)
+    for index, item in enumerate(remaining, start=1):
+        item.display_order = temporary_base + index
+    db.flush()
+    for index, item in enumerate(remaining):
+        item.display_order = index
     audit(db, request, admin.id, "rubric_criterion_deleted", {"criterion_id": str(criterion_id)})
     db.commit()
 

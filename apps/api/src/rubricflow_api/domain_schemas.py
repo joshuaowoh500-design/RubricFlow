@@ -41,6 +41,8 @@ def normalize_options(value: list[str] | None) -> list[str] | None:
 
 def ensure_criterion_configuration(
     criterion_type: CriterionType,
+    minimum_score: int | None,
+    maximum_score: int | None,
     allowed_options: list[str] | None,
     configuration: dict[str, Any],
 ) -> None:
@@ -48,6 +50,13 @@ def ensure_criterion_configuration(
 
     configured = CriterionConfiguration.model_validate(configuration)
     option_set = set(allowed_options or [])
+    if minimum_score is not None and maximum_score is not None and minimum_score > maximum_score:
+        raise ValueError("minimum_score cannot exceed maximum_score")
+    if criterion_type is CriterionType.NUMERIC_SCORE:
+        if allowed_options is not None:
+            raise ValueError("Numeric criteria cannot define allowed_options")
+    elif minimum_score is not None or maximum_score is not None:
+        raise ValueError("Score bounds require a numeric criterion")
     if criterion_type in (CriterionType.SINGLE_SELECT, CriterionType.MULTI_SELECT):
         if not option_set:
             raise ValueError("Select criteria require allowed_options")
@@ -58,8 +67,31 @@ def ensure_criterion_configuration(
             raise ValueError("Criterion configuration references an option that is not allowed")
         if configured.max_selected is not None and configured.max_selected > len(option_set):
             raise ValueError("max_selected cannot exceed the number of allowed options")
+        if criterion_type is CriterionType.SINGLE_SELECT and configured.max_selected is not None:
+            raise ValueError("max_selected requires a multi-select criterion")
+        if criterion_type is CriterionType.SINGLE_SELECT and configured.exclusive_options:
+            raise ValueError("Exclusive options require a multi-select criterion")
+    elif allowed_options is not None:
+        raise ValueError("allowed_options require a select criterion")
     elif configured.comment_required_options or configured.exclusive_options:
         raise ValueError("Option rules require a select criterion")
+    if criterion_type is not CriterionType.MULTI_SELECT and configured.max_selected is not None:
+        raise ValueError("max_selected requires a multi-select criterion")
+    if criterion_type is CriterionType.REJECTION_REASON and configured.render_as not in (
+        None,
+        "normal",
+    ):
+        raise ValueError("Rejection reason render_as must be normal when specified")
+    if (
+        criterion_type
+        not in (
+            CriterionType.SINGLE_SELECT,
+            CriterionType.MULTI_SELECT,
+            CriterionType.REJECTION_REASON,
+        )
+        and configured.render_as is not None
+    ):
+        raise ValueError("render_as requires a select or rejection reason criterion")
     if configured.is_final_rationale and criterion_type is not CriterionType.TEXT:
         raise ValueError("Final rationale configuration requires a text criterion")
 
@@ -282,14 +314,10 @@ class CriterionCreate(StrictRequest):
 
     @model_validator(mode="after")
     def validate_configuration(self):
-        if (
-            self.minimum_score is not None
-            and self.maximum_score is not None
-            and self.minimum_score > self.maximum_score
-        ):
-            raise ValueError("minimum_score cannot exceed maximum_score")
         ensure_criterion_configuration(
             self.criterion_type,
+            self.minimum_score,
+            self.maximum_score,
             self.allowed_options,
             self.configuration,
         )

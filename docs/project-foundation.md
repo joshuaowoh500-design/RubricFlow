@@ -31,7 +31,7 @@ availability. See [Organization and project onboarding](project-onboarding.md).
 
 ## Rubric structure
 
-A project may have multiple uniquely numbered rubric versions. Each rubric contains ordered criteria. Criterion positions are unique within a rubric and reorder requests must contain each current criterion exactly once. Supported criterion shapes are numeric score, single select, multi-select, boolean, text, and rejection reason. Score ranges are constrained and option lists are validated as unique non-empty strings.
+A project may have multiple uniquely numbered rubric versions. Each rubric contains ordered criteria. Criterion positions are unique within a rubric and reorder requests must contain each current criterion exactly once. Deletion compacts stored positions. Supported criterion shapes are numeric score, single select, multi-select, boolean, text, and rejection reason. Score ranges are type-bound and constrained; option lists are unique and non-empty; supporting-comment, exclusive-option, maximum-selection, and final-rationale configuration is validated on save and publication. Admins can manage the full model through the [complete rubric builder](rubric-builder.md).
 
 ## Task data model
 

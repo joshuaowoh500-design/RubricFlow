@@ -13,16 +13,17 @@ import type {
   Task,
   TaskBatch,
 } from "@rubricflow/types";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 
-import { CriterionManager } from "../../../../components/criterion-manager";
 import { DashboardShell } from "../../../../components/dashboard-shell";
 import { EvaluationList } from "../../../../components/evaluation-list";
 import { ProjectCompletionSettings } from "../../../../components/project-completion-settings";
 import { ProjectOnboarding } from "../../../../components/project-onboarding";
 import { EmptyState, ErrorState, LoadingState } from "../../../../components/request-state";
+import { RubricBuilder } from "../../../../components/rubric-builder";
 import { RubricLifecycleControls } from "../../../../components/rubric-lifecycle-controls";
+import { RubricSummary } from "../../../../components/rubric-summary";
 import { TaskStatusBadge } from "../../../../components/task-status-badge";
 import { apiRequest } from "../../../../lib/auth";
 
@@ -253,7 +254,107 @@ function Rubrics({ projectId, initialRubrics, onChanged }: { projectId: string; 
     setSelectedId(created.id);
     await onChanged();
   }
-  return <section className="space-y-6"><form className="flex gap-3" onSubmit={submit}><input aria-label="Rubric name" className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" disabled={creating} placeholder="Rubric name" value={name} onChange={(event) => setName(event.target.value)} /><button aria-busy={creating} className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50" disabled={creating}>{creating ? "Creating…" : "Create rubric"}</button></form>{rubricError ? <ErrorState message={rubricError} /> : null}{rubrics.length ? <><label className="block max-w-md text-sm text-slate-300">Rubric version<select aria-label="Rubric version" className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" onChange={(event) => setSelectedId(event.target.value)} value={selectedId}>{rubrics.map((rubric) => <option key={rubric.id} value={rubric.id}>v{rubric.version} · {rubric.status}</option>)}</select></label>{selected ? <><RubricLifecycleControls rubric={selected} onPublish={async () => { replaceRubric(await apiRequest<Rubric>(`/admin/rubrics/${selected.id}/publish`, { method: "POST" })); await onChanged(); }} onArchive={async () => { replaceRubric(await apiRequest<Rubric>(`/admin/rubrics/${selected.id}/archive`, { method: "POST" })); await onChanged(); }} onCreateVersion={createVersion} />{selected.status === "draft" ? criteriaError?.rubricId === selected.id ? <ErrorState message={criteriaError.message} /> : criteriaRubricId === selected.id ? <CriterionManager key={selected.id} projectId={projectId} rubricId={selected.id} initialCriteria={criteria} /> : <LoadingState /> : <p className="text-sm text-slate-400">Published and archived rubrics are read-only.</p>}</> : null}</> : <EmptyState title="No rubrics" detail="Create a rubric to define ordered evaluation criteria." />}</section>;
+
+  async function publishSelected() {
+    if (!selected) return;
+    replaceRubric(
+      await apiRequest<Rubric>(`/admin/rubrics/${selected.id}/publish`, {
+        method: "POST",
+      }),
+    );
+    await onChanged();
+  }
+
+  async function archiveSelected() {
+    if (!selected) return;
+    replaceRubric(
+      await apiRequest<Rubric>(`/admin/rubrics/${selected.id}/archive`, {
+        method: "POST",
+      }),
+    );
+    await onChanged();
+  }
+
+  let selectedContent: ReactNode = null;
+  if (selected) {
+    if (criteriaError?.rubricId === selected.id) {
+      selectedContent = <ErrorState message={criteriaError.message} />;
+    } else if (criteriaRubricId !== selected.id) {
+      selectedContent = <LoadingState />;
+    } else if (selected.status === "draft") {
+      selectedContent = (
+        <RubricBuilder
+          initialCriteria={criteria}
+          key={selected.id}
+          onCreateVersion={createVersion}
+          onPublish={publishSelected}
+          onRubricChanged={replaceRubric}
+          projectId={projectId}
+          rubric={selected}
+        />
+      );
+    } else {
+      selectedContent = (
+        <>
+          <RubricLifecycleControls
+            onArchive={archiveSelected}
+            onCreateVersion={createVersion}
+            onPublish={publishSelected}
+            rubric={selected}
+          />
+          <RubricSummary criteria={criteria} rubric={selected} />
+        </>
+      );
+    }
+  }
+
+  return (
+    <section className="space-y-6">
+      <form className="flex gap-3" onSubmit={submit}>
+        <input
+          aria-label="Rubric name"
+          className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
+          disabled={creating}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="Rubric name"
+          value={name}
+        />
+        <button
+          aria-busy={creating}
+          className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50"
+          disabled={creating}
+        >
+          {creating ? "Creating…" : "Create rubric"}
+        </button>
+      </form>
+      {rubricError ? <ErrorState message={rubricError} /> : null}
+      {rubrics.length ? (
+        <>
+          <label className="block max-w-md text-sm text-slate-300">
+            Rubric version
+            <select
+              aria-label="Rubric version"
+              className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
+              onChange={(event) => setSelectedId(event.target.value)}
+              value={selectedId}
+            >
+              {rubrics.map((rubric) => (
+                <option key={rubric.id} value={rubric.id}>
+                  v{rubric.version} · {rubric.status}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selectedContent}
+        </>
+      ) : (
+        <EmptyState
+          detail="Create a rubric to define ordered evaluation criteria."
+          title="No rubrics"
+        />
+      )}
+    </section>
+  );
 }
 
 function Batches({ projectId, batches, onCreate }: { projectId: string; batches: TaskBatch[]; onCreate: (batch: TaskBatch) => void }) {

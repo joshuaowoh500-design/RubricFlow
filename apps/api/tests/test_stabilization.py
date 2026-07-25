@@ -268,10 +268,10 @@ def test_publish_rejects_invalid_criterion_configuration(client, db, create_user
     assert "invalid configuration" in response.text
 
 
-def test_publish_rejects_more_than_one_final_rationale(client, create_user) -> None:
+def test_publish_rejects_more_than_one_final_rationale(client, db, create_user) -> None:
     workspace = admin_project(client, create_user)
     rubric, _ = create_rubric(client, workspace["project"]["id"])
-    second = client.post(
+    duplicate = client.post(
         f"/admin/projects/{workspace['project']['id']}/rubrics/{rubric['id']}/criteria",
         json={
             "name": "Second rationale",
@@ -280,7 +280,18 @@ def test_publish_rejects_more_than_one_final_rationale(client, create_user) -> N
             "configuration": {"is_final_rationale": True},
         },
     )
-    assert second.status_code == 201
+    assert duplicate.status_code == 422
+    db.add(
+        RubricCriterion(
+            rubric_id=uuid.UUID(rubric["id"]),
+            name="Invalid stored rationale",
+            display_order=1,
+            criterion_type=CriterionType.TEXT,
+            is_required=True,
+            configuration={"is_final_rationale": True},
+        )
+    )
+    db.commit()
     response = client.post(f"/admin/rubrics/{rubric['id']}/publish")
     assert response.status_code == 422
     assert "at most one final rationale" in response.text
