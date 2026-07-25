@@ -18,6 +18,7 @@ from rubricflow_api.domain_models import (
     ProjectType,
     RubricStatus,
     TaskStatus,
+    TaskType,
 )
 
 slug_pattern = re.compile(r"^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$")
@@ -382,6 +383,14 @@ class BatchCreate(StrictRequest):
     description: str | None = Field(default=None, max_length=5000)
     status: BatchStatus = BatchStatus.DRAFT
 
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Batch name cannot be blank")
+        return cleaned
+
 
 class BatchResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -395,25 +404,136 @@ class BatchResponse(BaseModel):
     updated_at: datetime
 
 
+class SourceConfiguration(StrictRequest):
+    source_name: str | None = Field(default=None, max_length=160)
+    source_reference: str | None = Field(default=None, max_length=500)
+    language: str | None = Field(default=None, max_length=35)
+
+    @field_validator("source_name", "source_reference", "language")
+    @classmethod
+    def normalize_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+def validate_task_configuration(task_type: TaskType, source_payload: dict[str, Any]) -> None:
+    from rubricflow_api.evaluation_schemas import MediaConfiguration, MediaLayout, MediaType
+
+    media_value = source_payload.get("media")
+    if media_value is None:
+        # Preserve compatibility with pre-Phase-4.5 text inventory. The structured
+        # Milestone 4 UI always sends normalized media.
+        if task_type is TaskType.TEXT:
+            return
+        raise ValueError("source_payload.media is required")
+    media = MediaConfiguration.model_validate(media_value)
+    source = source_payload.get("source")
+    if source is not None:
+        SourceConfiguration.model_validate(source)
+    items = media.items
+    item_types = [item.media_type for item in items]
+    if task_type is TaskType.TEXT:
+        if len(items) != 1 or item_types != [MediaType.TEXT]:
+            raise ValueError("Text tasks require exactly one text item")
+    elif task_type in (TaskType.IMAGE, TaskType.AUDIO, TaskType.VIDEO):
+        required_type = MediaType(task_type.value)
+        if len(items) != 1 or item_types != [required_type]:
+            raise ValueError(
+                f"{task_type.value.title()} tasks require exactly one {task_type.value} item"
+            )
+    elif task_type is TaskType.MULTIMODAL:
+        if len(items) < 2 or len(set(item_types)) < 2:
+            raise ValueError("Multimodal tasks require at least two items of different media types")
+    elif task_type is TaskType.TRANSLATION:
+        if (
+            len(items) != 2
+            or any(item.media_type is not MediaType.TEXT for item in items)
+            or {item.role for item in items} != {"source", "translation"}
+            or any(not item.language for item in items)
+        ):
+            raise ValueError(
+                "Translation tasks require source and translation text items with languages"
+            )
+    elif task_type is TaskType.PREFERENCE_COMPARISON:
+        candidates = [item for item in items if item.role in {"candidate_a", "candidate_b"}]
+        if (
+            media.layout is not MediaLayout.PREFERENCE_PAIR
+            or len(candidates) != 2
+            or {item.role for item in candidates} != {"candidate_a", "candidate_b"}
+        ):
+            raise ValueError(
+                "Preference comparison tasks require a preference_pair layout "
+                "and candidate_a and candidate_b items"
+            )
+
+
 class TaskCreate(StrictRequest):
     batch_id: uuid.UUID | None = None
     external_id: str = Field(min_length=1, max_length=160)
-    task_type: str = Field(min_length=1, max_length=80)
+    task_type: TaskType
     source_payload: dict[str, Any]
     metadata: dict[str, Any] = Field(default_factory=dict)
     priority: int = Field(default=0, ge=0)
 
-    @field_validator("source_payload")
+    @field_validator("external_id")
     @classmethod
-    def validate_source_media(cls, value: dict[str, Any]) -> dict[str, Any]:
-        from rubricflow_api.evaluation_schemas import validate_media_payload
+    def normalize_external_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("external_id cannot be blank")
+        return cleaned
 
-        validate_media_payload(value)
-        return value
+    @model_validator(mode="after")
+    def validate_configuration(self):
+        validate_task_configuration(self.task_type, self.source_payload)
+        return self
+
+
+class TaskUpdate(StrictRequest):
+    external_id: str = Field(min_length=1, max_length=160)
+    task_type: TaskType
+    source_payload: dict[str, Any]
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    priority: int = Field(default=0, ge=0)
+    batch_id: uuid.UUID | None = None
+
+    @field_validator("external_id")
+    @classmethod
+    def normalize_external_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("external_id cannot be blank")
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_configuration(self):
+        validate_task_configuration(self.task_type, self.source_payload)
+        return self
 
 
 class BulkTaskCreate(StrictRequest):
     tasks: list[TaskCreate] = Field(min_length=1, max_length=1000)
+
+
+class BatchWithTasksCreate(StrictRequest):
+    name: str = Field(min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=5000)
+    tasks: list[TaskCreate] = Field(min_length=1, max_length=1000)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Batch name cannot be blank")
+        return cleaned
+
+
+class BatchWithTasksResponse(BaseModel):
+    batch: BatchResponse
+    tasks: list[TaskResponse]
 
 
 class TaskResponse(BaseModel):

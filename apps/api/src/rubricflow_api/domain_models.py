@@ -102,6 +102,16 @@ class TaskStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class TaskType(StrEnum):
+    TEXT = "text"
+    IMAGE = "image"
+    AUDIO = "audio"
+    VIDEO = "video"
+    MULTIMODAL = "multimodal"
+    TRANSLATION = "translation"
+    PREFERENCE_COMPARISON = "preference_comparison"
+
+
 class AssignmentStatus(StrEnum):
     ASSIGNED = "assigned"
     IN_PROGRESS = "in_progress"

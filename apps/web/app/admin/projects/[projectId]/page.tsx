@@ -24,7 +24,7 @@ import { EmptyState, ErrorState, LoadingState } from "../../../../components/req
 import { RubricBuilder } from "../../../../components/rubric-builder";
 import { RubricLifecycleControls } from "../../../../components/rubric-lifecycle-controls";
 import { RubricSummary } from "../../../../components/rubric-summary";
-import { TaskStatusBadge } from "../../../../components/task-status-badge";
+import { TaskIngestion } from "../../../../components/task-ingestion";
 import { apiRequest } from "../../../../lib/auth";
 
 const sections = ["Overview", "Members", "Rubrics", "Task batches", "Tasks", "Assignments", "Evaluations"] as const;
@@ -125,7 +125,16 @@ export default function ProjectDetailPage() {
         />
       ) : null}
       {section === "Task batches" ? <Batches projectId={projectId} batches={batches} onCreate={(batch) => setBatches([batch, ...batches])} /> : null}
-      {section === "Tasks" ? <Tasks projectId={projectId} tasks={tasks} onCreate={(task) => setTasks([task, ...tasks])} onChanged={refreshReadiness} /> : null}
+      {section === "Tasks" ? (
+        <TaskIngestion
+          batches={batches}
+          onBatchesChanged={setBatches}
+          onReadinessChanged={refreshReadiness}
+          onTasksChanged={setTasks}
+          project={project}
+          tasks={tasks}
+        />
+      ) : null}
       {section === "Assignments" ? <Assignments projectId={projectId} assignments={assignments} tasks={tasks} members={members} onCreate={(assignment) => setAssignments([assignment, ...assignments])} onChanged={refreshReadiness} /> : null}
       {section === "Evaluations" ? <EvaluationList evaluations={evaluations} /> : null}
       {error ? <div className="mt-6"><ErrorState message={error} /></div> : null}
@@ -362,12 +371,6 @@ function Batches({ projectId, batches, onCreate }: { projectId: string; batches:
   const [error, setError] = useState("");
   async function submit(event: FormEvent) { event.preventDefault(); if (!name.trim()) return; try { onCreate(await apiRequest<TaskBatch>(`/admin/projects/${projectId}/batches`, { method: "POST", body: JSON.stringify({ name }) })); setName(""); setError(""); } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to create task batch."); } }
   return <section><form className="mb-5 flex gap-3" onSubmit={submit}><input aria-label="Batch name" className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" placeholder="Batch name" value={name} onChange={(event) => setName(event.target.value)} /><button className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950">Create batch</button></form>{error ? <ErrorState message={error} /> : null}{batches.length ? batches.map((batch) => <p className="border-b border-slate-800 p-3" key={batch.id}>{batch.name} · {batch.status}</p>) : <EmptyState title="No task batches" detail="Create an optional batch to group task imports." />}</section>;
-}
-
-function Tasks({ projectId, tasks, onCreate, onChanged }: { projectId: string; tasks: Task[]; onCreate: (task: Task) => void; onChanged: () => Promise<ProjectReadiness> }) {
-  const [externalId, setExternalId] = useState(""); const [payload, setPayload] = useState("{}"); const [metadata, setMetadata] = useState("{}"); const [error, setError] = useState("");
-  async function submit(event: FormEvent) { event.preventDefault(); try { const task = await apiRequest<Task>(`/admin/projects/${projectId}/tasks`, { method: "POST", body: JSON.stringify({ external_id: externalId, task_type: "text", source_payload: JSON.parse(payload), metadata: JSON.parse(metadata), priority: 0 }) }); onCreate(task); await onChanged(); setExternalId(""); setError(""); } catch (cause) { setError(cause instanceof SyntaxError ? "Source payload and metadata must be valid JSON objects." : cause instanceof Error ? cause.message : "Unable to create task."); } }
-  return <section><form className="grid gap-3 rounded-xl border border-slate-800 p-5" onSubmit={submit}><input aria-label="Task external ID" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" placeholder="External ID" value={externalId} onChange={(event) => setExternalId(event.target.value)} /><textarea aria-label="Source payload JSON" className="min-h-28 rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-sm" value={payload} onChange={(event) => setPayload(event.target.value)} /><textarea aria-label="Metadata JSON" className="min-h-20 rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-sm" value={metadata} onChange={(event) => setMetadata(event.target.value)} />{error ? <p role="alert" className="text-sm text-rose-300">{error}</p> : null}<button className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950">Create task</button></form><div className="mt-5">{tasks.length ? tasks.map((task) => <div className="flex items-center justify-between border-b border-slate-800 p-3" key={task.id}><span>{task.external_id}</span><TaskStatusBadge status={task.status} /></div>) : <EmptyState title="No tasks" detail="Create an individual task or use the JSON bulk API." />}</div></section>;
 }
 
 function Assignments({ projectId, assignments, tasks, members, onCreate, onChanged }: { projectId: string; assignments: Assignment[]; tasks: Task[]; members: ProjectMembership[]; onCreate: (assignment: Assignment) => void; onChanged: () => Promise<ProjectReadiness> }) {

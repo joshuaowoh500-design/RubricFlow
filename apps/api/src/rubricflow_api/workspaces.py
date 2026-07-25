@@ -26,6 +26,7 @@ from rubricflow_api.domain_models import (
     ProjectMembership,
     ProjectMembershipRole,
     ProjectStatus,
+    ProjectType,
     Rubric,
     RubricCriterion,
     RubricStatus,
@@ -33,12 +34,15 @@ from rubricflow_api.domain_models import (
     TaskAssignment,
     TaskBatch,
     TaskStatus,
+    TaskType,
 )
 from rubricflow_api.domain_schemas import (
     AssignmentCreate,
     AssignmentResponse,
     BatchCreate,
     BatchResponse,
+    BatchWithTasksCreate,
+    BatchWithTasksResponse,
     BulkAssignmentCreate,
     BulkTaskCreate,
     CriterionCreate,
@@ -64,6 +68,7 @@ from rubricflow_api.domain_schemas import (
     RubricUpdate,
     TaskCreate,
     TaskResponse,
+    TaskUpdate,
     ensure_criterion_configuration,
 )
 from rubricflow_api.models import User, UserRole
@@ -409,6 +414,60 @@ def make_task(project: Project, payload: TaskCreate, creator_id: uuid.UUID) -> T
         priority=payload.priority,
         created_by_id=creator_id,
     )
+
+
+project_task_types = {
+    ProjectType.TEXT_EVALUATION: {TaskType.TEXT},
+    ProjectType.IMAGE_EVALUATION: {TaskType.IMAGE},
+    ProjectType.AUDIO_EVALUATION: {TaskType.AUDIO},
+    ProjectType.VIDEO_EVALUATION: {TaskType.VIDEO},
+    ProjectType.MULTIMODAL_EVALUATION: {
+        TaskType.TEXT,
+        TaskType.IMAGE,
+        TaskType.AUDIO,
+        TaskType.VIDEO,
+        TaskType.MULTIMODAL,
+        TaskType.TRANSLATION,
+        TaskType.PREFERENCE_COMPARISON,
+    },
+    ProjectType.TRANSLATION_EVALUATION: {TaskType.TRANSLATION},
+    ProjectType.PREFERENCE_EVALUATION: {TaskType.PREFERENCE_COMPARISON},
+    ProjectType.SEARCH_QUALITY: {TaskType.TEXT},
+    ProjectType.SAFETY_EVALUATION: {TaskType.TEXT},
+}
+
+
+def require_compatible_task_type(project: Project, task_type: TaskType) -> None:
+    if task_type not in project_task_types[project.project_type]:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"{task_type.value} tasks are not supported by "
+                f"{project.project_type.value} projects"
+            ),
+        )
+
+
+def editable_task(db: DbSession, project: Project, task_id: uuid.UUID) -> Task:
+    task = db.scalar(
+        select(Task)
+        .where(Task.id == task_id, Task.project_id == project.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task.status is not TaskStatus.PENDING:
+        raise HTTPException(status_code=409, detail="Only pending tasks can be edited or removed")
+    assignment_exists = db.scalar(
+        select(TaskAssignment.id).where(TaskAssignment.task_id == task.id).limit(1)
+    )
+    if assignment_exists is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Tasks with assignments cannot be edited or removed",
+        )
+    return task
 
 
 def make_assignment(
@@ -1580,6 +1639,7 @@ def create_task(
 ) -> Task:
     project = managed_project(db, project_id, admin.id)
     require_work_creation_status(project)
+    require_compatible_task_type(project, payload.task_type)
     checked_batch(db, project.id, payload.batch_id)
     task = make_task(project, payload, admin.id)
     db.add(task)
@@ -1612,6 +1672,7 @@ def bulk_create_tasks(
         raise HTTPException(status_code=422, detail="external_id values must be unique")
     tasks: list[Task] = []
     for item in payload.tasks:
+        require_compatible_task_type(project, item.task_type)
         checked_batch(db, project.id, item.batch_id)
         task = make_task(project, item, admin.id)
         db.add(task)
@@ -1632,6 +1693,162 @@ def bulk_create_tasks(
             status_code=409, detail="One or more external_id values already exist"
         ) from None
     return tasks
+
+
+@router.post(
+    "/projects/{project_id}/batches/with-tasks",
+    response_model=BatchWithTasksResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_batch_with_tasks(
+    project_id: uuid.UUID,
+    payload: BatchWithTasksCreate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> dict[str, Any]:
+    project = managed_project(db, project_id, admin.id)
+    require_work_creation_status(project)
+    external_ids = [item.external_id for item in payload.tasks]
+    if len(external_ids) != len(set(external_ids)):
+        raise HTTPException(status_code=422, detail="external_id values must be unique")
+    for item in payload.tasks:
+        require_compatible_task_type(project, item.task_type)
+        if item.batch_id is not None:
+            raise HTTPException(
+                status_code=422,
+                detail="Batch task entries must not provide batch_id",
+            )
+    batch = TaskBatch(
+        project_id=project.id,
+        name=payload.name.strip(),
+        description=payload.description,
+        created_by_id=admin.id,
+    )
+    db.add(batch)
+    try:
+        db.flush()
+        tasks = [
+            make_task(
+                project,
+                item.model_copy(update={"batch_id": batch.id}),
+                admin.id,
+            )
+            for item in payload.tasks
+        ]
+        db.add_all(tasks)
+        db.flush()
+        audit(
+            db,
+            request,
+            admin.id,
+            "task_batch_with_tasks_created",
+            {"batch_id": str(batch.id), "count": len(tasks)},
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="One or more external_id values already exist",
+        ) from None
+    db.refresh(batch)
+    return {"batch": batch, "tasks": tasks}
+
+
+@router.put("/projects/{project_id}/tasks/{task_id}", response_model=TaskResponse)
+def update_task(
+    project_id: uuid.UUID,
+    task_id: uuid.UUID,
+    payload: TaskUpdate,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> Task:
+    project = managed_project(db, project_id, admin.id)
+    require_work_creation_status(project)
+    require_compatible_task_type(project, payload.task_type)
+    checked_batch(db, project.id, payload.batch_id)
+    task = editable_task(db, project, task_id)
+    task.external_id = payload.external_id
+    task.task_type = payload.task_type.value
+    task.source_payload = payload.source_payload
+    task.task_metadata = payload.metadata
+    task.priority = payload.priority
+    task.batch_id = payload.batch_id
+    try:
+        db.flush()
+        audit(db, request, admin.id, "task_updated", {"task_id": str(task.id)})
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Task external_id already exists") from None
+    db.refresh(task)
+    return task
+
+
+@router.post("/projects/{project_id}/tasks/{task_id}/cancel", response_model=TaskResponse)
+def cancel_task(
+    project_id: uuid.UUID,
+    task_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> Task:
+    project = managed_project(db, project_id, admin.id)
+    task = db.scalar(
+        select(Task)
+        .where(Task.id == task_id, Task.project_id == project.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task.status in {TaskStatus.COMPLETED, TaskStatus.CANCELLED}:
+        raise HTTPException(status_code=409, detail="Task cannot be cancelled")
+    assignments = list(
+        db.scalars(
+            select(TaskAssignment)
+            .where(
+                TaskAssignment.task_id == task.id,
+                TaskAssignment.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
+            )
+            .with_for_update()
+        )
+    )
+    for assignment in assignments:
+        assignment.status = AssignmentStatus.CANCELLED
+    task.status = TaskStatus.CANCELLED
+    audit(
+        db,
+        request,
+        admin.id,
+        "task_cancelled",
+        {"task_id": str(task.id), "assignments_cancelled": len(assignments)},
+    )
+    db.commit()
+    db.refresh(task)
+    return task
+
+
+@router.delete(
+    "/projects/{project_id}/tasks/{task_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_task(
+    project_id: uuid.UUID,
+    task_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> None:
+    project = managed_project(db, project_id, admin.id)
+    require_work_creation_status(project)
+    task = editable_task(db, project, task_id)
+    task_identifier = str(task.id)
+    db.delete(task)
+    audit(db, request, admin.id, "task_deleted", {"task_id": task_identifier})
+    db.commit()
 
 
 @router.get("/projects/{project_id}/tasks", response_model=Page[TaskResponse])

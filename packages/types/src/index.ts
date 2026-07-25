@@ -45,6 +45,14 @@ export type TaskStatus =
   | "returned"
   | "completed"
   | "cancelled";
+export type TaskType =
+  | "text"
+  | "image"
+  | "audio"
+  | "video"
+  | "multimodal"
+  | "translation"
+  | "preference_comparison";
 export type ProjectType =
   | "text_evaluation"
   | "image_evaluation"
@@ -221,7 +229,7 @@ export type Task = {
   project_id: string;
   batch_id: string | null;
   external_id: string;
-  task_type: string;
+  task_type: TaskType;
   source_payload: Record<string, unknown>;
   metadata: Record<string, unknown>;
   status: TaskStatus;

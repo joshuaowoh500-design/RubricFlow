@@ -68,6 +68,31 @@ selections, and final rationale. Published and archived mutations return `409`.
 Cross-organization identifiers return a non-disclosing `404`. See
 [Complete rubric builder](rubric-builder.md).
 
+## Task and media ingestion
+
+- `POST /admin/projects/{project_id}/tasks` creates one validated task.
+- `POST /admin/projects/{project_id}/tasks/bulk` retains the existing atomic
+  task-only import contract.
+- `POST /admin/projects/{project_id}/batches/with-tasks` creates a batch and
+  all of its tasks in one transaction. Any malformed or duplicate entry rolls
+  back the batch and every task.
+- `PUT /admin/projects/{project_id}/tasks/{task_id}` edits a pending,
+  never-assigned task.
+- `POST /admin/projects/{project_id}/tasks/{task_id}/cancel` cancels a
+  non-terminal task and any active assignments in one transaction.
+- `DELETE /admin/projects/{project_id}/tasks/{task_id}` removes only a pending,
+  never-assigned task.
+- `GET /admin/projects/{project_id}/tasks` returns paginated task inventory.
+
+Accepted task types are `text`, `image`, `audio`, `video`, `multimodal`,
+`translation`, and `preference_comparison`. Each structured request contains
+`source_payload.media`, optional source provenance, optional scalar metadata,
+priority, external ID, and optional batch ID. Binary media uses
+browser-loadable HTTPS URLs without credentials; uploads and object-store URLs
+are not accepted. Translation requires source and translation text with
+language tags. Preference comparison requires candidate A and B in a
+`preference_pair` layout. See [Task and media ingestion](task-media-ingestion.md).
+
 ## Authentication session endpoints
 
 - `POST /auth/login` creates access and rotating refresh cookies.

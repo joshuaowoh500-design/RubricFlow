@@ -28,6 +28,15 @@ Published and archived versions stay immutable, and cloning deep-copies JSON
 instructions and criterion configuration into a new draft. See
 [Complete rubric builder](rubric-builder.md).
 
+Phase 5.5 Milestone 4 adds a structured task-ingestion boundary over the
+existing flexible JSON storage. Typed request validation constrains media
+shape, project/task compatibility, HTTPS sources, translation pairs,
+preference comparisons, and multimodal diversity before persistence. Batch
+plus task creation uses one transaction, so validation or uniqueness failures
+cannot leave partial inventory. Pending-task edits and deletion lock the task
+and reject any assignment history; cancellation locks and closes active
+assignments. See [Task and media ingestion](task-media-ingestion.md).
+
 Review assignments duplicate the evaluation's organization, project, task, and annotator context and enforce it with a composite foreign key. A database check prevents self-review, lifecycle checks keep status/decision/timestamps coherent, and each cycle owns an immutable submitted-evaluation snapshot. One partial unique index permits only one active review assignment per evaluation, while another prevents contradictory terminal approval/rejection outcomes. Returned cycles remain available for correction history. Review decisions lock project, review, evaluation, annotation assignment, and task state in a consistent transaction; a version counter rejects stale actions. See [Reviewer workflow](reviewer-workflow.md) for the lifecycle and [API reference](api.md) for the Phase Five endpoints.
 
 Annotator sessions have an additional refresh-family inactivity boundary. Meaningful browser events call a dedicated continuation endpoint, while background API requests, token refresh, and autosave do not change the family activity timestamp. The browser warns at eight minutes and expires at ten, with cross-tab state synchronized through `BroadcastChannel`. The server independently rejects and revokes an idle Annotator refresh family at ten minutes. Eligibility comes from the authenticated database account role; Admin accounts—including organization owners—and Reviewer accounts retain the existing session lifecycle. See [Authentication architecture](authentication.md).
