@@ -2,7 +2,7 @@
 
 import type {
   AdminEvaluationSummary,
-  Assignment,
+  AdminAssignment,
   Page,
   Project,
   ProjectMembership,
@@ -17,6 +17,7 @@ import { FormEvent, type ReactNode, useCallback, useEffect, useState } from "rea
 import { useParams } from "next/navigation";
 
 import { DashboardShell } from "../../../../components/dashboard-shell";
+import { AssignmentAdministration } from "../../../../components/assignment-administration";
 import { EvaluationList } from "../../../../components/evaluation-list";
 import { ProjectCompletionSettings } from "../../../../components/project-completion-settings";
 import { ProjectOnboarding } from "../../../../components/project-onboarding";
@@ -39,7 +40,13 @@ export default function ProjectDetailPage() {
   const [rubrics, setRubrics] = useState<Rubric[]>([]);
   const [batches, setBatches] = useState<TaskBatch[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [assignments, setAssignments] = useState<Assignment[]>([]);
+  const [assignmentPage, setAssignmentPage] = useState<Page<AdminAssignment>>({
+    items: [],
+    page: 1,
+    page_size: 25,
+    total: 0,
+    pages: 0,
+  });
   const [evaluations, setEvaluations] = useState<AdminEvaluationSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -62,7 +69,7 @@ export default function ProjectDetailPage() {
           apiRequest<Rubric[]>(`/admin/projects/${projectId}/rubrics`),
           apiRequest<TaskBatch[]>(`/admin/projects/${projectId}/batches`),
           apiRequest<Page<Task>>(`/admin/projects/${projectId}/tasks`),
-          apiRequest<Page<Assignment>>(`/admin/projects/${projectId}/assignments`),
+          apiRequest<Page<AdminAssignment>>(`/admin/projects/${projectId}/assignments`),
           apiRequest<Page<AdminEvaluationSummary>>(`/admin/projects/${projectId}/evaluations`),
         ]);
         setReadiness(loadedReadiness);
@@ -70,7 +77,7 @@ export default function ProjectDetailPage() {
         setRubrics(loadedRubrics);
         setBatches(loadedBatches);
         setTasks(taskPage.items);
-        setAssignments(assignmentPage.items);
+        setAssignmentPage(assignmentPage);
         setEvaluations(evaluationPage.items);
       })
       .catch((cause) => setError(cause instanceof Error ? cause.message : "Unable to load project."))
@@ -135,7 +142,7 @@ export default function ProjectDetailPage() {
           tasks={tasks}
         />
       ) : null}
-      {section === "Assignments" ? <Assignments projectId={projectId} assignments={assignments} tasks={tasks} members={members} onCreate={(assignment) => setAssignments([assignment, ...assignments])} onChanged={refreshReadiness} /> : null}
+      {section === "Assignments" ? <AssignmentAdministration project={project} initialAssignmentPage={assignmentPage} tasks={tasks} batches={batches} members={members} onChanged={refreshReadiness} /> : null}
       {section === "Evaluations" ? <EvaluationList evaluations={evaluations} /> : null}
       {error ? <div className="mt-6"><ErrorState message={error} /></div> : null}
     </DashboardShell>
@@ -371,12 +378,4 @@ function Batches({ projectId, batches, onCreate }: { projectId: string; batches:
   const [error, setError] = useState("");
   async function submit(event: FormEvent) { event.preventDefault(); if (!name.trim()) return; try { onCreate(await apiRequest<TaskBatch>(`/admin/projects/${projectId}/batches`, { method: "POST", body: JSON.stringify({ name }) })); setName(""); setError(""); } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to create task batch."); } }
   return <section><form className="mb-5 flex gap-3" onSubmit={submit}><input aria-label="Batch name" className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" placeholder="Batch name" value={name} onChange={(event) => setName(event.target.value)} /><button className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950">Create batch</button></form>{error ? <ErrorState message={error} /> : null}{batches.length ? batches.map((batch) => <p className="border-b border-slate-800 p-3" key={batch.id}>{batch.name} · {batch.status}</p>) : <EmptyState title="No task batches" detail="Create an optional batch to group task imports." />}</section>;
-}
-
-function Assignments({ projectId, assignments, tasks, members, onCreate, onChanged }: { projectId: string; assignments: Assignment[]; tasks: Task[]; members: ProjectMembership[]; onCreate: (assignment: Assignment) => void; onChanged: () => Promise<ProjectReadiness> }) {
-  const [taskId, setTaskId] = useState(""); const [annotatorId, setAnnotatorId] = useState("");
-  const [error, setError] = useState("");
-  async function submit(event: FormEvent) { event.preventDefault(); if (!taskId || !annotatorId) return; try { onCreate(await apiRequest<Assignment>(`/admin/tasks/${taskId}/assignments`, { method: "POST", body: JSON.stringify({ annotator_id: annotatorId }) })); await onChanged(); setError(""); } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to create assignment."); } }
-  const annotators = members.filter((member) => member.project_role === "annotator" && member.account_status === "active");
-  return <section><form className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]" onSubmit={submit}><select aria-label="Task" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" value={taskId} onChange={(event) => setTaskId(event.target.value)}><option value="">Select task</option>{tasks.map((task) => <option key={task.id} value={task.id}>{task.external_id}</option>)}</select><select aria-label="Annotator" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" value={annotatorId} onChange={(event) => setAnnotatorId(event.target.value)}><option value="">Select annotator</option>{annotators.map((member) => <option key={member.id} value={member.user_id}>{member.display_name} · @{member.username} · {member.email}</option>)}</select><button className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950">Assign</button></form>{error ? <div className="mt-4"><ErrorState message={error} /></div> : null}<div className="mt-5">{assignments.length ? assignments.map((assignment) => <p className="border-b border-slate-800 p-3" key={assignment.id}>{tasks.find((task) => task.id === assignment.task_id)?.external_id ?? "Task"} · {assignment.status}</p>) : <EmptyState title="No assignments" detail="Assign a project task to an active annotator member." />}</div><p className="sr-only">{projectId}</p></section>;
 }

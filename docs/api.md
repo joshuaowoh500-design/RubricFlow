@@ -155,3 +155,18 @@ Expected errors:
 - non-disclosing `404` when the review is not owned by the current Reviewer or its membership is inactive;
 - `409` for a stale version, completed/cancelled review, duplicate or terminal assignment, disabled project review, terminal-task return, or evaluation not ready for review;
 - `422` for self-review, blank comments/reasons, or a criterion outside the evaluation snapshot.
+
+## Assignment administration
+
+- `POST /admin/tasks/{task_id}/assignments` creates one assignment with an optional timezone-aware expiration.
+- `POST /admin/projects/{project_id}/assignments/bulk` atomically creates task/Annotator assignment pairs.
+- `GET /admin/projects/{project_id}/assignments` paginates and filters by status, Annotator, task, batch, expiration, and human-readable search.
+- `GET /admin/projects/{project_id}/assignment-workloads` returns operational active, pending, in-progress, and completed counts for eligible project Annotators.
+- `GET /admin/assignments/{assignment_id}` returns human-readable context, evaluation/review state, and audit-backed history.
+- `POST /admin/assignments/{assignment_id}/cancel` cancels active work while preserving history.
+- `POST /admin/assignments/{assignment_id}/reassign` atomically cancels the prior active assignment and creates its replacement.
+
+Assignment mutations require active organization and project Annotator membership,
+a writable project, a published rubric, a non-terminal task, and no duplicate active
+task/Annotator assignment. There is no separate unassignment operation; cancellation
+is the authoritative existing lifecycle state.

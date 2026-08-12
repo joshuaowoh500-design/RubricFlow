@@ -113,6 +113,13 @@ def add_annotator(client: TestClient, create_user, organization_id: str, *, suff
         json={"user_id": str(annotator.id), "membership_role": "annotator"},
     )
     assert response.status_code == 201, response.text
+    projects = client.get(f"/admin/organizations/{organization_id}/projects").json()["items"]
+    assert len(projects) == 1
+    project_member = client.post(
+        f"/admin/projects/{projects[0]['id']}/members",
+        json={"user_id": str(annotator.id), "project_role": "annotator"},
+    )
+    assert project_member.status_code == 201, project_member.text
     return annotator
 
 

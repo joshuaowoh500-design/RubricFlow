@@ -63,6 +63,12 @@ def setup_review_workspace(client: TestClient, create_user, *, reviewer_count: i
             json={"user_id": str(user.id), "membership_role": role},
         )
         assert response.status_code == 201, response.text
+        if role == "annotator":
+            project_member = client.post(
+                f"/admin/projects/{project['id']}/members",
+                json={"user_id": str(user.id), "project_role": "annotator"},
+            )
+            assert project_member.status_code == 201, project_member.text
     rubric = client.post(
         f"/admin/projects/{project['id']}/rubrics",
         json={"name": "Review rubric", "version": 1},
@@ -513,6 +519,10 @@ def test_multiple_annotations_complete_only_after_required_reviews(client, db, c
         f"/admin/organizations/{workspace['organization']['id']}/members",
         json={"user_id": str(second_annotator.id), "membership_role": "annotator"},
     )
+    client.post(
+        f"/admin/projects/{workspace['project']['id']}/members",
+        json={"user_id": str(second_annotator.id), "project_role": "annotator"},
+    )
     first = submit_task(client, workspace, "multi-review")
     client.cookies.clear()
     login(client, workspace["admin"].email)
@@ -566,6 +576,11 @@ def test_minimum_required_completes_after_review_threshold_with_surplus_work(
             json={"user_id": str(annotator.id), "membership_role": "annotator"},
         )
         assert response.status_code == 201, response.text
+        project_member = client.post(
+            f"/admin/projects/{workspace['project']['id']}/members",
+            json={"user_id": str(annotator.id), "project_role": "annotator"},
+        )
+        assert project_member.status_code == 201, project_member.text
     first = submit_task(client, workspace, "minimum-review-task")
     client.cookies.clear()
     login(client, workspace["admin"].email)
@@ -624,6 +639,10 @@ def test_return_cannot_reopen_task_completed_by_another_review(client, db, creat
     client.post(
         f"/admin/organizations/{workspace['organization']['id']}/members",
         json={"user_id": str(second_annotator.id), "membership_role": "annotator"},
+    )
+    client.post(
+        f"/admin/projects/{workspace['project']['id']}/members",
+        json={"user_id": str(second_annotator.id), "project_role": "annotator"},
     )
     first = submit_task(client, workspace, "terminal-review-task")
     client.cookies.clear()

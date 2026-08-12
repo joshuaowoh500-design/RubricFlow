@@ -250,10 +250,48 @@ export type Assignment = {
   id: string;
   task_id: string;
   annotator_id: string;
+  assigned_by_id?: string;
   status: AssignmentStatus;
   assigned_at: string;
   started_at: string | null;
+  submitted_at?: string | null;
   expires_at: string | null;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type AdminAssignment = Assignment & {
+  project_id: string;
+  project_name: string;
+  task_external_id: string;
+  task_status: TaskStatus;
+  batch_id: string | null;
+  batch_name: string | null;
+  annotator_display_name: string;
+  annotator_username: string;
+  annotator_email: string;
+  evaluation_status: EvaluationStatus | null;
+  review_status: string | null;
+};
+
+export type AssignmentHistoryItem = {
+  event_type: string;
+  created_at: string;
+  actor_id: string | null;
+  details: Record<string, unknown> | null;
+};
+
+export type AdminAssignmentDetail = AdminAssignment & { history: AssignmentHistoryItem[] };
+
+export type AnnotatorWorkload = {
+  annotator_id: string;
+  display_name: string;
+  username: string;
+  email: string;
+  active_count: number;
+  pending_count: number;
+  in_progress_count: number;
+  completed_count: number;
 };
 
 export type AssignmentQueueItem = Assignment & {

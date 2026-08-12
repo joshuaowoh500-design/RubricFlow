@@ -69,6 +69,11 @@ def setup_evaluation_workspace(client: TestClient, create_user) -> dict:
             json={"user_id": str(user.id), "membership_role": "annotator"},
         )
         assert response.status_code == 201, response.text
+        project_member = client.post(
+            f"/admin/projects/{project['id']}/members",
+            json={"user_id": str(user.id), "project_role": "annotator"},
+        )
+        assert project_member.status_code == 201, project_member.text
 
     rubric_response = client.post(
         f"/admin/projects/{project['id']}/rubrics",
@@ -625,6 +630,11 @@ def test_mixed_terminal_assignments_complete_task_and_cancelled_task_is_preserve
             json={"user_id": str(user.id), "membership_role": "annotator"},
         )
         assert response.status_code == 201, response.text
+        project_member = client.post(
+            f"/admin/projects/{workspace['project']['id']}/members",
+            json={"user_id": str(user.id), "project_role": "annotator"},
+        )
+        assert project_member.status_code == 201, project_member.text
     second_assignment = create_assignment_for_task(client, workspace, workspace["other"].id)
     cancelled_assignment = create_assignment_for_task(client, workspace, third.id)
     _expired_assignment = create_assignment_for_task(

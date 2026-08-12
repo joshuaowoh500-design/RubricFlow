@@ -604,6 +604,42 @@ class AssignmentResponse(BaseModel):
     updated_at: datetime
 
 
+class AdminAssignmentResponse(AssignmentResponse):
+    project_id: uuid.UUID
+    project_name: str
+    task_external_id: str
+    task_status: TaskStatus
+    batch_id: uuid.UUID | None
+    batch_name: str | None
+    annotator_display_name: str
+    annotator_username: str
+    annotator_email: str
+    evaluation_status: str | None = None
+    review_status: str | None = None
+
+
+class AssignmentHistoryItem(BaseModel):
+    event_type: str
+    created_at: datetime
+    actor_id: uuid.UUID | None
+    details: dict[str, Any] | None
+
+
+class AdminAssignmentDetail(AdminAssignmentResponse):
+    history: list[AssignmentHistoryItem]
+
+
+class AnnotatorWorkload(BaseModel):
+    annotator_id: uuid.UUID
+    display_name: str
+    username: str
+    email: str
+    active_count: int
+    pending_count: int
+    in_progress_count: int
+    completed_count: int
+
+
 class AssignmentQueueItem(AssignmentResponse):
     project_id: uuid.UUID
     project_name: str

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from rubricflow_api.assignment_services import (
@@ -37,6 +37,9 @@ from rubricflow_api.domain_models import (
     TaskType,
 )
 from rubricflow_api.domain_schemas import (
+    AdminAssignmentDetail,
+    AdminAssignmentResponse,
+    AnnotatorWorkload,
     AssignmentCreate,
     AssignmentResponse,
     BatchCreate,
@@ -71,13 +74,15 @@ from rubricflow_api.domain_schemas import (
     TaskUpdate,
     ensure_criterion_configuration,
 )
-from rubricflow_api.models import User, UserRole
+from rubricflow_api.evaluation_models import EvaluationSession
+from rubricflow_api.models import AuditLog, User, UserRole
 from rubricflow_api.project_readiness import (
     activation_blockers,
     project_readiness,
     require_published_rubric,
     require_work_creation_status,
 )
+from rubricflow_api.review_models import ReviewAssignment
 
 router = APIRouter(prefix="/admin", tags=["admin workspaces"])
 manager_roles = (MembershipRole.OWNER, MembershipRole.ADMIN)
@@ -312,25 +317,51 @@ def checked_batch(db: DbSession, project_id: uuid.UUID, batch_id: uuid.UUID | No
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid task batch")
 
 
-def eligible_annotator(db: DbSession, organization_id: uuid.UUID, user_id: uuid.UUID) -> User:
-    user = db.get(User, user_id)
-    membership = db.scalar(
-        select(OrganizationMembership).where(
-            OrganizationMembership.organization_id == organization_id,
-            OrganizationMembership.user_id == user_id,
-            OrganizationMembership.membership_role == MembershipRole.ANNOTATOR,
-            OrganizationMembership.is_active.is_(True),
-        )
+def eligible_annotator(
+    db: DbSession,
+    organization_id: uuid.UUID,
+    user_id: uuid.UUID,
+    *,
+    project_id: uuid.UUID | None = None,
+    for_update: bool = False,
+) -> User:
+    user_statement = select(User).where(User.id == user_id)
+    membership_statement = select(OrganizationMembership).where(
+        OrganizationMembership.organization_id == organization_id,
+        OrganizationMembership.user_id == user_id,
+        OrganizationMembership.membership_role == MembershipRole.ANNOTATOR,
+        OrganizationMembership.is_active.is_(True),
     )
+    if for_update:
+        user_statement = user_statement.with_for_update().execution_options(populate_existing=True)
+        membership_statement = membership_statement.with_for_update().execution_options(
+            populate_existing=True
+        )
+    user = db.scalar(user_statement)
+    membership = db.scalar(membership_statement)
+    project_membership = None
+    if project_id is not None:
+        project_statement = select(ProjectMembership).where(
+            ProjectMembership.project_id == project_id,
+            ProjectMembership.user_id == user_id,
+            ProjectMembership.project_role == ProjectMembershipRole.ANNOTATOR,
+            ProjectMembership.is_active.is_(True),
+        )
+        if for_update:
+            project_statement = project_statement.with_for_update().execution_options(
+                populate_existing=True
+            )
+        project_membership = db.scalar(project_statement)
     if (
         user is None
         or user.role is not UserRole.ANNOTATOR
         or not user.is_active
         or membership is None
+        or (project_id is not None and project_membership is None)
     ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Annotator must be an active organization member",
+            detail="Annotator must be an active organization and project member",
         )
     return user
 
@@ -487,8 +518,19 @@ def make_assignment(
     task: Task,
     payload: AssignmentCreate,
     assigned_by_id: uuid.UUID,
+    *,
+    eligibility_locked: bool = False,
 ) -> TaskAssignment:
-    eligible_annotator(db, task.organization_id, payload.annotator_id)
+    if task.status in (TaskStatus.COMPLETED, TaskStatus.CANCELLED):
+        raise HTTPException(status_code=409, detail="Task cannot receive assignments")
+    if not eligibility_locked:
+        eligible_annotator(
+            db,
+            task.organization_id,
+            payload.annotator_id,
+            project_id=task.project_id,
+            for_update=True,
+        )
     duplicate = db.scalar(
         select(TaskAssignment.id).where(
             TaskAssignment.task_id == task.id,
@@ -506,6 +548,79 @@ def make_assignment(
         assigned_by_id=assigned_by_id,
         expires_at=payload.expires_at,
     )
+
+
+def admin_assignment_payload(db: DbSession, assignment: TaskAssignment) -> dict[str, Any]:
+    row = db.execute(
+        select(Task, Project, TaskBatch, User)
+        .join(Project, Project.id == Task.project_id)
+        .outerjoin(TaskBatch, TaskBatch.id == Task.batch_id)
+        .join(User, User.id == assignment.annotator_id)
+        .where(Task.id == assignment.task_id)
+    ).one()
+    task, project, batch, annotator = row
+    evaluation = db.scalar(
+        select(EvaluationSession).where(EvaluationSession.assignment_id == assignment.id)
+    )
+    review = None
+    if evaluation is not None:
+        review = db.scalar(
+            select(ReviewAssignment)
+            .where(ReviewAssignment.evaluation_id == evaluation.id)
+            .order_by(ReviewAssignment.created_at.desc())
+        )
+    return {
+        **AssignmentResponse.model_validate(assignment).model_dump(),
+        "project_id": project.id,
+        "project_name": project.name,
+        "task_external_id": task.external_id,
+        "task_status": task.status,
+        "batch_id": task.batch_id,
+        "batch_name": batch.name if batch else None,
+        "annotator_display_name": annotator.display_name,
+        "annotator_username": annotator.username,
+        "annotator_email": annotator.email,
+        "evaluation_status": evaluation.status.value if evaluation else None,
+        "review_status": review.status if review else None,
+    }
+
+
+def assignment_history(db: DbSession, assignment_id: uuid.UUID) -> list[dict[str, Any]]:
+    event_types = (
+        "task_assigned",
+        "tasks_bulk_assigned",
+        "task_assignment_started",
+        "task_assignment_expired",
+        "task_assignment_cancelled",
+        "task_assignment_cancelled_membership_removed",
+        "task_reassigned",
+        "evaluation_submitted",
+        "review_approved",
+        "review_rejected",
+        "review_returned",
+    )
+    events = db.scalars(
+        select(AuditLog).where(AuditLog.event_type.in_(event_types)).order_by(AuditLog.created_at)
+    )
+    identifier = str(assignment_id)
+
+    def contains_identifier(value: Any) -> bool:
+        if isinstance(value, dict):
+            return any(contains_identifier(item) for item in value.values())
+        if isinstance(value, list):
+            return any(contains_identifier(item) for item in value)
+        return str(value) == identifier
+
+    return [
+        {
+            "event_type": event.event_type,
+            "created_at": event.created_at,
+            "actor_id": event.user_id,
+            "details": event.details,
+        }
+        for event in events
+        if contains_identifier(event.details or {})
+    ]
 
 
 @router.post(
@@ -1931,12 +2046,27 @@ def create_assignment(
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
     manager_membership(db, task.organization_id, admin.id)
-    project = db.get(Project, task.project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    # Account and membership mutations lock the user/member rows before touching
+    # assignments. Follow the same order so deactivation/removal races serialize.
+    eligible_annotator(
+        db,
+        task.organization_id,
+        payload.annotator_id,
+        project_id=task.project_id,
+        for_update=True,
+    )
+    project = managed_project(db, task.project_id, admin.id, for_update=True)
     require_work_creation_status(project)
     require_published_rubric(db, project)
-    assignment = make_assignment(db, task, payload, admin.id)
+    task = db.scalar(
+        select(Task)
+        .where(Task.id == task_id, Task.project_id == project.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    assignment = make_assignment(db, task, payload, admin.id, eligibility_locked=True)
     db.add(assignment)
     try:
         db.flush()
@@ -1963,23 +2093,44 @@ def bulk_create_assignments(
     admin: AdminUser,
 ) -> list[TaskAssignment]:
     project = managed_project(db, project_id, admin.id)
+    for annotator_id in sorted({item.annotator_id for item in payload.assignments}, key=str):
+        eligible_annotator(
+            db,
+            project.organization_id,
+            annotator_id,
+            project_id=project.id,
+            for_update=True,
+        )
+    project = managed_project(db, project_id, admin.id, for_update=True)
     require_work_creation_status(project)
     require_published_rubric(db, project)
     assignments: list[TaskAssignment] = []
     seen: set[tuple[uuid.UUID, uuid.UUID]] = set()
+    task_ids = sorted({item.task_id for item in payload.assignments}, key=str)
+    locked_tasks = {
+        task.id: task
+        for task in db.scalars(
+            select(Task)
+            .where(Task.id.in_(task_ids), Task.project_id == project.id)
+            .order_by(Task.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    }
+    if len(locked_tasks) != len(task_ids):
+        raise HTTPException(status_code=400, detail="Task does not belong to project")
     for item in payload.assignments:
         key = (item.task_id, item.annotator_id)
         if key in seen:
             raise HTTPException(status_code=422, detail="Duplicate assignment in request")
         seen.add(key)
-        task = db.scalar(select(Task).where(Task.id == item.task_id, Task.project_id == project.id))
-        if task is None:
-            raise HTTPException(status_code=400, detail="Task does not belong to project")
+        task = locked_tasks[item.task_id]
         assignment = make_assignment(
             db,
             task,
             AssignmentCreate(annotator_id=item.annotator_id, expires_at=item.expires_at),
             admin.id,
+            eligibility_locked=True,
         )
         db.add(assignment)
         assignments.append(assignment)
@@ -1992,7 +2143,11 @@ def bulk_create_assignments(
             request,
             admin.id,
             "tasks_bulk_assigned",
-            {"project_id": str(project.id), "count": len(assignments)},
+            {
+                "project_id": str(project.id),
+                "count": len(assignments),
+                "assignment_ids": [str(assignment.id) for assignment in assignments],
+            },
         )
         db.commit()
     except IntegrityError:
@@ -2003,7 +2158,7 @@ def bulk_create_assignments(
     return assignments
 
 
-@router.get("/projects/{project_id}/assignments", response_model=Page[AssignmentResponse])
+@router.get("/projects/{project_id}/assignments", response_model=Page[AdminAssignmentResponse])
 def list_assignments(
     project_id: uuid.UUID,
     db: DbSession,
@@ -2012,6 +2167,10 @@ def list_assignments(
     page_size: int = Query(default=25, ge=1, le=100),
     assignment_status: Annotated[AssignmentStatus | None, Query(alias="status")] = None,
     annotator_id: uuid.UUID | None = None,
+    task_id: uuid.UUID | None = None,
+    batch_id: uuid.UUID | None = None,
+    search: str | None = None,
+    expiration: Annotated[str | None, Query(pattern="^(active|expired|none)$")] = None,
 ) -> dict[str, Any]:
     managed_project(db, project_id, admin.id)
     filters: list[Any] = [Task.project_id == project_id]
@@ -2019,20 +2178,114 @@ def list_assignments(
         filters.append(TaskAssignment.status == assignment_status)
     if annotator_id is not None:
         filters.append(TaskAssignment.annotator_id == annotator_id)
+    if task_id is not None:
+        filters.append(TaskAssignment.task_id == task_id)
+    if batch_id is not None:
+        filters.append(Task.batch_id == batch_id)
+    if expiration == "active":
+        filters.append(TaskAssignment.expires_at > datetime.now(UTC))
+    elif expiration == "expired":
+        filters.append(TaskAssignment.expires_at <= datetime.now(UTC))
+    elif expiration == "none":
+        filters.append(TaskAssignment.expires_at.is_(None))
+    if search:
+        filters.append(
+            or_(
+                Task.external_id.ilike(f"%{search}%"),
+                User.display_name.ilike(f"%{search}%"),
+                User.username.ilike(f"%{search}%"),
+                User.email.ilike(f"%{search}%"),
+            )
+        )
     total = (
-        db.scalar(select(func.count()).select_from(TaskAssignment).join(Task).where(*filters)) or 0
+        db.scalar(
+            select(func.count())
+            .select_from(TaskAssignment)
+            .join(Task)
+            .join(User, User.id == TaskAssignment.annotator_id)
+            .where(*filters)
+        )
+        or 0
     )
-    items = list(
+    assignments = list(
         db.scalars(
             select(TaskAssignment)
             .join(Task)
+            .join(User, User.id == TaskAssignment.annotator_id)
             .where(*filters)
             .order_by(TaskAssignment.assigned_at.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
     )
-    return page_result(items, page, page_size, total)
+    return page_result(
+        [admin_assignment_payload(db, item) for item in assignments], page, page_size, total
+    )
+
+
+@router.get("/assignments/{assignment_id}", response_model=AdminAssignmentDetail)
+def get_assignment_detail(
+    assignment_id: uuid.UUID, db: DbSession, admin: AdminUser
+) -> dict[str, Any]:
+    assignment = db.get(TaskAssignment, assignment_id)
+    task = db.get(Task, assignment.task_id) if assignment else None
+    if assignment is None or task is None:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    managed_project(db, task.project_id, admin.id)
+    return {
+        **admin_assignment_payload(db, assignment),
+        "history": assignment_history(db, assignment.id),
+    }
+
+
+@router.get("/projects/{project_id}/assignment-workloads", response_model=list[AnnotatorWorkload])
+def assignment_workloads(
+    project_id: uuid.UUID, db: DbSession, admin: AdminUser
+) -> list[dict[str, Any]]:
+    project = managed_project(db, project_id, admin.id)
+    members = db.execute(
+        select(ProjectMembership, User)
+        .join(User, User.id == ProjectMembership.user_id)
+        .join(
+            OrganizationMembership,
+            (OrganizationMembership.organization_id == project.organization_id)
+            & (OrganizationMembership.user_id == ProjectMembership.user_id),
+        )
+        .where(
+            ProjectMembership.project_id == project.id,
+            ProjectMembership.project_role == ProjectMembershipRole.ANNOTATOR,
+            ProjectMembership.is_active.is_(True),
+            OrganizationMembership.is_active.is_(True),
+            User.is_active.is_(True),
+            User.role == UserRole.ANNOTATOR,
+        )
+        .order_by(User.display_name)
+    )
+    result = []
+    for _membership, user in members:
+        statuses = list(
+            db.scalars(
+                select(TaskAssignment.status)
+                .join(Task)
+                .where(Task.project_id == project.id, TaskAssignment.annotator_id == user.id)
+            )
+        )
+        result.append(
+            {
+                "annotator_id": user.id,
+                "display_name": user.display_name,
+                "username": user.username,
+                "email": user.email,
+                "active_count": sum(item in ACTIVE_ASSIGNMENT_STATUSES for item in statuses),
+                "pending_count": statuses.count(AssignmentStatus.ASSIGNED),
+                "in_progress_count": statuses.count(AssignmentStatus.IN_PROGRESS),
+                "completed_count": sum(
+                    item in (AssignmentStatus.SUBMITTED, AssignmentStatus.APPROVED)
+                    for item in statuses
+                ),
+            }
+        )
+    return result
 
 
 @router.post("/assignments/{assignment_id}/cancel", response_model=AssignmentResponse)
@@ -2046,7 +2299,20 @@ def cancel_assignment(
     task = db.get(Task, assignment.task_id) if assignment else None
     if assignment is None or task is None:
         raise HTTPException(status_code=404, detail="Assignment not found")
-    manager_membership(db, task.organization_id, admin.id)
+    eligible_annotator(
+        db,
+        task.organization_id,
+        assignment.annotator_id,
+        project_id=task.project_id,
+        for_update=True,
+    )
+    managed_project(db, task.project_id, admin.id, for_update=True)
+    task = db.scalar(
+        select(Task)
+        .where(Task.id == task.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     assignment = db.scalar(
         select(TaskAssignment)
         .where(TaskAssignment.id == assignment_id)
@@ -2078,12 +2344,26 @@ def reassign_task(
     task = db.get(Task, previous.task_id) if previous else None
     if previous is None or task is None:
         raise HTTPException(status_code=404, detail="Assignment not found")
-    manager_membership(db, task.organization_id, admin.id)
-    project = db.get(Project, task.project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    managed_project(db, task.project_id, admin.id)
+    for annotator_id in sorted({previous.annotator_id, payload.annotator_id}, key=str):
+        eligible_annotator(
+            db,
+            task.organization_id,
+            annotator_id,
+            project_id=task.project_id,
+            for_update=True,
+        )
+    project = managed_project(db, task.project_id, admin.id, for_update=True)
     require_work_creation_status(project)
     require_published_rubric(db, project)
+    task = db.scalar(
+        select(Task)
+        .where(Task.id == task.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
     previous = db.scalar(
         select(TaskAssignment)
         .where(TaskAssignment.id == assignment_id)
@@ -2095,7 +2375,7 @@ def reassign_task(
     if previous.status not in ACTIVE_ASSIGNMENT_STATUSES:
         raise HTTPException(status_code=409, detail="Assignment is not active")
     previous.status = AssignmentStatus.CANCELLED
-    assignment = make_assignment(db, task, payload, admin.id)
+    assignment = make_assignment(db, task, payload, admin.id, eligibility_locked=True)
     db.add(assignment)
     try:
         db.flush()

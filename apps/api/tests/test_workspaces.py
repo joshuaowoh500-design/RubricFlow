@@ -70,6 +70,14 @@ def publish_minimal_rubric(client: TestClient, project_id: str) -> dict:
     return published.json()
 
 
+def add_project_annotator(client: TestClient, project_id: str, user_id: uuid.UUID) -> None:
+    response = client.post(
+        f"/admin/projects/{project_id}/members",
+        json={"user_id": str(user_id), "project_role": "annotator"},
+    )
+    assert response.status_code == 201, response.text
+
+
 def test_organization_project_membership_and_cross_org_isolation(client, create_user) -> None:
     first = create_user(
         email="first-admin@example.com", username="first-admin", role=UserRole.ADMIN
@@ -188,6 +196,7 @@ def test_bulk_tasks_filtering_and_duplicate_assignment_prevention(client, create
         ).status_code
         == 201
     )
+    add_project_annotator(client, project["id"], annotator.id)
     tasks = client.post(
         f"/admin/projects/{project['id']}/tasks/bulk",
         json={
@@ -249,6 +258,7 @@ def test_annotator_queue_is_owned_and_start_is_audited(
             ).status_code
             == 201
         )
+        add_project_annotator(client, project["id"], user.id)
     task = client.post(
         f"/admin/projects/{project['id']}/tasks",
         json={
@@ -382,6 +392,7 @@ def test_overdue_assignment_expires_before_queue_detail_and_start(
         ).status_code
         == 201
     )
+    add_project_annotator(client, project["id"], annotator.id)
     task = client.post(
         f"/admin/projects/{project['id']}/tasks",
         json={
@@ -429,6 +440,7 @@ def test_removing_annotator_cancels_active_assignments_and_revokes_access(
         ).status_code
         == 201
     )
+    add_project_annotator(client, project["id"], annotator.id)
     task = client.post(
         f"/admin/projects/{project['id']}/tasks",
         json={
@@ -473,6 +485,145 @@ def test_removing_annotator_cancels_active_assignments_and_revokes_access(
     login(client, annotator.email)
     assert client.get(f"/annotator/assignments/{assignment['id']}/task").status_code == 404
     assert client.get("/annotator/assignments").json()["total"] == 0
+
+
+def test_admin_assignment_administration_listing_detail_bulk_cancel_and_reassign(
+    client: TestClient, create_user
+) -> None:
+    admin = create_user(
+        email="assignment-admin@example.com", username="assignment-admin", role=UserRole.ADMIN
+    )
+    first = create_user(email="assignment-first@example.com", username="assignment-first")
+    second = create_user(email="assignment-second@example.com", username="assignment-second")
+    missing_project = create_user(
+        email="assignment-missing@example.com", username="assignment-missing"
+    )
+    login(client, admin.email)
+    organization = create_org(client, "assignment-admin-org")
+    project = create_project(client, organization["id"], "assignment-admin-project")
+    for annotator in (first, second, missing_project):
+        assert (
+            client.post(
+                f"/admin/organizations/{organization['id']}/members",
+                json={"user_id": str(annotator.id), "membership_role": "annotator"},
+            ).status_code
+            == 201
+        )
+    for annotator in (first, second):
+        add_project_annotator(client, project["id"], annotator.id)
+    publish_minimal_rubric(client, project["id"])
+    batch = client.post(
+        f"/admin/projects/{project['id']}/batches", json={"name": "Assignment batch"}
+    ).json()
+    tasks = client.post(
+        f"/admin/projects/{project['id']}/tasks/bulk",
+        json={
+            "tasks": [
+                {
+                    "external_id": "assignment-search-a",
+                    "task_type": "text",
+                    "source_payload": {"prompt": "A"},
+                    "batch_id": batch["id"],
+                },
+                {
+                    "external_id": "assignment-search-b",
+                    "task_type": "text",
+                    "source_payload": {"prompt": "B"},
+                    "batch_id": batch["id"],
+                },
+            ]
+        },
+    ).json()
+
+    missing = client.post(
+        f"/admin/tasks/{tasks[0]['id']}/assignments",
+        json={"annotator_id": str(missing_project.id)},
+    )
+    assert missing.status_code == 400
+    created = client.post(
+        f"/admin/tasks/{tasks[0]['id']}/assignments",
+        json={"annotator_id": str(first.id), "expires_at": "2030-01-01T00:00:00Z"},
+    )
+    assert created.status_code == 201, created.text
+    bulk = client.post(
+        f"/admin/projects/{project['id']}/assignments/bulk",
+        json={
+            "assignments": [
+                {"task_id": tasks[1]["id"], "annotator_id": str(first.id)},
+                {"task_id": tasks[1]["id"], "annotator_id": str(second.id)},
+            ]
+        },
+    )
+    assert bulk.status_code == 201, bulk.text
+    listed = client.get(
+        f"/admin/projects/{project['id']}/assignments",
+        params={
+            "search": "assignment-search",
+            "batch_id": batch["id"],
+            "annotator_id": str(first.id),
+        },
+    )
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["total"] == 2
+    assert listed.json()["items"][0]["annotator_display_name"] == first.display_name
+    assert listed.json()["items"][0]["batch_name"] == "Assignment batch"
+    paginated = client.get(
+        f"/admin/projects/{project['id']}/assignments", params={"page": 1, "page_size": 1}
+    ).json()
+    assert paginated["total"] == 3
+    assert paginated["pages"] == 3
+    assert len(paginated["items"]) == 1
+    assert (
+        client.get(
+            f"/admin/projects/{project['id']}/assignments",
+            params={"task_id": tasks[0]["id"], "expiration": "active", "status": "assigned"},
+        ).json()["total"]
+        == 1
+    )
+    assert (
+        client.get(
+            f"/admin/projects/{project['id']}/assignments",
+            params={"expiration": "none"},
+        ).json()["total"]
+        == 2
+    )
+    detail = client.get(f"/admin/assignments/{created.json()['id']}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["history"][0]["event_type"] == "task_assigned"
+    cancelled = client.post(f"/admin/assignments/{created.json()['id']}/cancel")
+    assert cancelled.status_code == 200
+    reassignment_source = bulk.json()[0]
+    reassigned = client.post(
+        f"/admin/assignments/{reassignment_source['id']}/reassign",
+        json={"annotator_id": str(second.id)},
+    )
+    assert reassigned.status_code == 409  # second already has active work for this task
+    third_task = client.post(
+        f"/admin/projects/{project['id']}/tasks",
+        json={
+            "external_id": "reassignment-success",
+            "task_type": "text",
+            "source_payload": {"prompt": "Reassign"},
+        },
+    ).json()
+    previous = client.post(
+        f"/admin/tasks/{third_task['id']}/assignments",
+        json={"annotator_id": str(first.id)},
+    ).json()
+    reassigned = client.post(
+        f"/admin/assignments/{previous['id']}/reassign",
+        json={"annotator_id": str(second.id)},
+    )
+    assert reassigned.status_code == 200, reassigned.text
+    stored_previous = client.get(f"/admin/assignments/{previous['id']}").json()
+    assert stored_previous["status"] == "cancelled"
+    assert any(item["event_type"] == "task_reassigned" for item in stored_previous["history"])
+    workloads = client.get(f"/admin/projects/{project['id']}/assignment-workloads")
+    assert workloads.status_code == 200
+    assert {item["display_name"] for item in workloads.json()} == {
+        first.display_name,
+        second.display_name,
+    }
 
 
 def test_only_owners_manage_ownership_and_final_owner_is_protected(
