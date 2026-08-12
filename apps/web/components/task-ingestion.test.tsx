@@ -144,6 +144,15 @@ describe("Milestone 4 task ingestion", () => {
     expect(mockedApi).not.toHaveBeenCalled();
   });
 
+  it("rejects empty and whitespace-only text before calling the API", () => {
+    renderIngestion();
+    fireEvent.change(screen.getByLabelText("External ID"), { target: { value: "blank-text" } });
+    fireEvent.change(screen.getByLabelText("Media 1 text"), { target: { value: "   \n" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+    expect(screen.getByText("Text content is required.")).toBeInTheDocument();
+    expect(mockedApi).not.toHaveBeenCalled();
+  });
+
   it("creates a batch atomically and reports progress", async () => {
     mockedApi.mockResolvedValueOnce({
       batch: {

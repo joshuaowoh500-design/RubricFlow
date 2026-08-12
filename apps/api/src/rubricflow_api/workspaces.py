@@ -142,10 +142,22 @@ def manager_membership(
 
 
 def managed_organization(
-    db: DbSession, organization_id: uuid.UUID, user_id: uuid.UUID
+    db: DbSession,
+    organization_id: uuid.UUID,
+    user_id: uuid.UUID,
+    *,
+    for_update: bool = False,
 ) -> Organization:
     manager_membership(db, organization_id, user_id)
-    organization = db.get(Organization, organization_id)
+    if for_update:
+        organization = db.scalar(
+            select(Organization)
+            .where(Organization.id == organization_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    else:
+        organization = db.get(Organization, organization_id)
     if organization is None or not organization.is_active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
     return organization
@@ -571,7 +583,7 @@ def add_member(
     db: DbSession,
     admin: AdminUser,
 ) -> OrganizationMembership:
-    managed_organization(db, organization_id, admin.id)
+    managed_organization(db, organization_id, admin.id, for_update=True)
     actor_membership = manager_membership(db, organization_id, admin.id)
     if (
         payload.membership_role is MembershipRole.OWNER
@@ -608,15 +620,21 @@ def add_member(
             membership_role=payload.membership_role,
         )
         db.add(membership)
-    db.flush()
-    audit(
-        db,
-        request,
-        admin.id,
-        "organization_member_added",
-        {"organization_id": str(organization_id), "user_id": str(payload.user_id)},
-    )
-    db.commit()
+    try:
+        db.flush()
+        audit(
+            db,
+            request,
+            admin.id,
+            "organization_member_added",
+            {"organization_id": str(organization_id), "user_id": str(payload.user_id)},
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Member already exists"
+        ) from None
     db.refresh(membership)
     return membership
 
@@ -1637,7 +1655,7 @@ def create_task(
     db: DbSession,
     admin: AdminUser,
 ) -> Task:
-    project = managed_project(db, project_id, admin.id)
+    project = managed_project(db, project_id, admin.id, for_update=True)
     require_work_creation_status(project)
     require_compatible_task_type(project, payload.task_type)
     checked_batch(db, project.id, payload.batch_id)
@@ -1666,7 +1684,7 @@ def bulk_create_tasks(
     db: DbSession,
     admin: AdminUser,
 ) -> list[Task]:
-    project = managed_project(db, project_id, admin.id)
+    project = managed_project(db, project_id, admin.id, for_update=True)
     require_work_creation_status(project)
     if len({item.external_id for item in payload.tasks}) != len(payload.tasks):
         raise HTTPException(status_code=422, detail="external_id values must be unique")
@@ -1707,7 +1725,7 @@ def create_batch_with_tasks(
     db: DbSession,
     admin: AdminUser,
 ) -> dict[str, Any]:
-    project = managed_project(db, project_id, admin.id)
+    project = managed_project(db, project_id, admin.id, for_update=True)
     require_work_creation_status(project)
     external_ids = [item.external_id for item in payload.tasks]
     if len(external_ids) != len(set(external_ids)):

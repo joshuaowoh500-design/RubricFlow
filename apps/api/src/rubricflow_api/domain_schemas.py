@@ -423,11 +423,14 @@ def validate_task_configuration(task_type: TaskType, source_payload: dict[str, A
 
     media_value = source_payload.get("media")
     if media_value is None:
-        # Preserve compatibility with pre-Phase-4.5 text inventory. The structured
-        # Milestone 4 UI always sends normalized media.
-        if task_type is TaskType.TEXT:
+        # Existing text inventory predates the structured media envelope. Accept
+        # only its known text keys, and only when they contain meaningful text.
+        if task_type is TaskType.TEXT and any(
+            isinstance(source_payload.get(key), str) and source_payload[key].strip()
+            for key in ("text", "prompt", "input", "response", "content")
+        ):
             return
-        raise ValueError("source_payload.media is required")
+        raise ValueError("Text tasks require non-blank text content")
     media = MediaConfiguration.model_validate(media_value)
     source = source_payload.get("source")
     if source is not None:

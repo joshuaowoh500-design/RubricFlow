@@ -287,7 +287,7 @@ def test_paused_completed_and_archived_projects_reject_work_creation(
             {
                 "external_id": "paused-task",
                 "task_type": "text",
-                "source_payload": {},
+                "source_payload": {"prompt": "Paused task"},
             },
         ),
         (
@@ -297,7 +297,7 @@ def test_paused_completed_and_archived_projects_reject_work_creation(
                     {
                         "external_id": "paused-bulk-task",
                         "task_type": "text",
-                        "source_payload": {},
+                        "source_payload": {"prompt": "Paused bulk task"},
                     }
                 ]
             },
@@ -332,7 +332,7 @@ def test_paused_completed_and_archived_projects_reject_work_creation(
             json={
                 "external_id": "completed-task",
                 "task_type": "text",
-                "source_payload": {},
+                "source_payload": {"prompt": "Completed task"},
             },
         ).status_code
         == 409

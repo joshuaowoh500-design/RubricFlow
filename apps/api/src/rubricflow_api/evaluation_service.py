@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import datetime
 from typing import Any
@@ -122,12 +121,14 @@ def normalized_media(task: Task) -> MediaConfiguration:
         return MediaConfiguration.model_validate(configured)
     text_content = next(
         (
-            value
+            value.strip()
             for key in ("text", "prompt", "input", "response", "content")
-            if isinstance((value := task.source_payload.get(key)), str) and value
+            if isinstance((value := task.source_payload.get(key)), str) and value.strip()
         ),
-        json.dumps(task.source_payload, indent=2, ensure_ascii=False),
+        None,
     )
+    if text_content is None:
+        raise ValueError("Text task has no meaningful content")
     return MediaConfiguration(
         layout=MediaLayout.SINGLE,
         items=[

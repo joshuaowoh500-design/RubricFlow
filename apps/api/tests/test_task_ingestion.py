@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from rubricflow_api import workspaces
 from rubricflow_api.domain_models import Task, TaskBatch
 from rubricflow_api.models import UserRole
 
@@ -144,6 +145,41 @@ def test_creates_every_supported_task_type(
     "payload",
     [
         {
+            "external_id": "missing-text-media",
+            "task_type": "text",
+            "source_payload": {},
+        },
+        {
+            "external_id": "missing-text-field",
+            "task_type": "text",
+            "source_payload": {"source": {"source_name": "Import"}},
+        },
+        {
+            "external_id": "empty-legacy-text",
+            "task_type": "text",
+            "source_payload": {"text": ""},
+        },
+        {
+            "external_id": "blank-legacy-text",
+            "task_type": "text",
+            "source_payload": {"prompt": "   \n"},
+        },
+        {
+            "external_id": "malformed-legacy-text",
+            "task_type": "text",
+            "source_payload": {"text": {"value": "not a string"}},
+        },
+        {
+            "external_id": "blank-structured-text",
+            "task_type": "text",
+            "source_payload": {
+                "media": {
+                    "layout": "single",
+                    "items": [media_item("blank", "text") | {"text": "  \n"}],
+                }
+            },
+        },
+        {
             "external_id": "missing-media",
             "task_type": "image",
             "source_payload": {},
@@ -199,6 +235,7 @@ def test_rejects_invalid_media_and_task_configurations(
     payload: dict,
 ) -> None:
     project_type = {
+        "text": "text_evaluation",
         "image": "image_evaluation",
         "translation": "translation_evaluation",
         "preference_comparison": "preference_evaluation",
@@ -211,6 +248,104 @@ def test_rejects_invalid_media_and_task_configurations(
     )
     response = client.post(f"/admin/projects/{project['id']}/tasks", json=payload)
     assert response.status_code == 422
+
+
+def test_task_creation_locks_project_lifecycle(
+    client: TestClient,
+    create_user,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, project = workspace(
+        client,
+        create_user,
+        suffix="task-lifecycle-lock",
+        project_type="text_evaluation",
+    )
+    lock_requests: list[bool] = []
+    original_managed_project = workspaces.managed_project
+
+    def record_managed_project(*args, for_update: bool = False, **kwargs):
+        lock_requests.append(for_update)
+        return original_managed_project(*args, for_update=for_update, **kwargs)
+
+    monkeypatch.setattr(workspaces, "managed_project", record_managed_project)
+    task_payload = {
+        "task_type": "text",
+        "source_payload": source_payload("text"),
+    }
+
+    individual = client.post(
+        f"/admin/projects/{project['id']}/tasks",
+        json={"external_id": "locked-individual", **task_payload},
+    )
+    bulk = client.post(
+        f"/admin/projects/{project['id']}/tasks/bulk",
+        json={"tasks": [{"external_id": "locked-bulk", **task_payload}]},
+    )
+    atomic_batch = client.post(
+        f"/admin/projects/{project['id']}/batches/with-tasks",
+        json={
+            "name": "Locked atomic batch",
+            "tasks": [{"external_id": "locked-atomic", **task_payload}],
+        },
+    )
+
+    assert individual.status_code == 201, individual.text
+    assert bulk.status_code == 201, bulk.text
+    assert atomic_batch.status_code == 201, atomic_batch.text
+    assert lock_requests == [True, True, True]
+
+
+def test_accepts_meaningful_legacy_text_payload(client: TestClient, create_user) -> None:
+    _, project = workspace(
+        client,
+        create_user,
+        suffix="legacy-text",
+        project_type="text_evaluation",
+    )
+    response = client.post(
+        f"/admin/projects/{project['id']}/tasks",
+        json={
+            "external_id": "legacy-text",
+            "task_type": "text",
+            "source_payload": {"prompt": "  Meaningful legacy prompt  "},
+        },
+    )
+    assert response.status_code == 201, response.text
+
+
+def test_invalid_atomic_batch_text_rolls_back_everything(
+    client: TestClient,
+    db: Session,
+    create_user,
+) -> None:
+    _, project = workspace(
+        client,
+        create_user,
+        suffix="invalid-atomic-text",
+        project_type="text_evaluation",
+    )
+    response = client.post(
+        f"/admin/projects/{project['id']}/batches/with-tasks",
+        json={
+            "name": "Invalid text import",
+            "tasks": [
+                {
+                    "external_id": "valid-entry",
+                    "task_type": "text",
+                    "source_payload": source_payload("text"),
+                },
+                {
+                    "external_id": "invalid-entry",
+                    "task_type": "text",
+                    "source_payload": {"text": "   "},
+                },
+            ],
+        },
+    )
+    assert response.status_code == 422
+    assert db.scalar(select(func.count(TaskBatch.id))) == 0
+    assert db.scalar(select(func.count(Task.id))) == 0
 
 
 def test_atomic_batch_creation_and_duplicate_failure(

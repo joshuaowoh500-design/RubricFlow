@@ -66,6 +66,16 @@ class MediaItem(StrictModel):
             raise ValueError("Media URL must not include credentials")
         return value
 
+    @field_validator("text")
+    @classmethod
+    def normalize_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Text content cannot be blank")
+        return cleaned
+
     @model_validator(mode="after")
     def validate_source(self):
         if self.media_type is MediaType.TEXT:
