@@ -170,3 +170,17 @@ Assignment mutations require active organization and project Annotator membershi
 a writable project, a published rubric, a non-terminal task, and no duplicate active
 task/Annotator assignment. There is no separate unassignment operation; cancellation
 is the authoritative existing lifecycle state.
+
+## Review recovery
+
+- `GET /admin/projects/{project_id}/review-recovery` returns the paginated recovery queue with structured reasons and human-readable context.
+- `GET /admin/projects/{project_id}/review-recovery/reviewers` lists eligible project Reviewers and active workload.
+- `POST /admin/evaluations/{evaluation_id}/review-assignment/auto` retries workload-balanced automatic assignment or recovers an ineligible active assignment.
+- `POST /admin/evaluations/{evaluation_id}/review-assignment` manually assigns an eligible Reviewer.
+- `POST /admin/reviews/{review_id}/reassign` version-checks and transactionally supersedes an active review.
+- `GET /admin/reviews/{review_id}` returns immutable review detail and history.
+
+Reviewer eligibility requires active account, organization Reviewer membership,
+and project Reviewer membership. Terminal decisions cannot be recovered or
+overwritten, stale versions return `409`, and cross-organization resources remain
+non-disclosing.

@@ -14,6 +14,8 @@ from rubricflow_api.audit import record_audit_event
 from rubricflow_api.domain_models import (
     AssignmentStatus,
     CriterionType,
+    Organization,
+    Project,
     Rubric,
     RubricCriterion,
     RubricStatus,
@@ -623,6 +625,10 @@ def submit_evaluation(
     actor_id: uuid.UUID,
     ip_address: str | None,
 ) -> EvaluationSession:
+    db.scalar(
+        select(Organization).where(Organization.id == evaluation.organization_id).with_for_update()
+    )
+    db.scalar(select(Project).where(Project.id == evaluation.project_id).with_for_update())
     if evaluation.status is EvaluationStatus.SUBMITTED:
         return evaluation
     if evaluation.status not in EDITABLE_STATUSES:
@@ -698,6 +704,10 @@ def reject_evaluation(
     actor_id: uuid.UUID,
     ip_address: str | None,
 ) -> EvaluationSession:
+    db.scalar(
+        select(Organization).where(Organization.id == evaluation.organization_id).with_for_update()
+    )
+    db.scalar(select(Project).where(Project.id == evaluation.project_id).with_for_update())
     if evaluation.status is EvaluationStatus.REJECTED:
         return evaluation
     if evaluation.status not in EDITABLE_STATUSES:

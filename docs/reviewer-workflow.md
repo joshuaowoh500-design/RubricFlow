@@ -1,12 +1,16 @@
 # Reviewer workflow
 
-Phase Five places an auditable review boundary between annotation submission and final task completion. Reviewers have a dedicated account role and an active `reviewer` membership in each organization where they work. They cannot use Annotator or Admin endpoints, cannot modify rubrics, and cannot review an evaluation they annotated. Resource lookups always include the review owner and active organization membership so another reviewer or another tenant receives a non-disclosing `404`.
+Phase Five places an auditable review boundary between annotation submission and final task completion. Reviewers have a dedicated account role plus active `reviewer` organization and project memberships where they work. They cannot use Annotator or Admin endpoints, cannot modify rubrics, and cannot review an evaluation they annotated. Resource lookups always include the review owner and active organization membership so another reviewer or another tenant receives a non-disclosing `404`.
 
 ## Assignment and workload
 
 When an evaluation is submitted for a project with `review_required=true`, the service automatically selects the eligible reviewer with the fewest active review assignments. Candidate ordering is deterministic when workloads tie. Automatic selection locks the organization row so concurrent submissions within one tenant do not select against the same stale workload snapshot.
 
 If no reviewer is available, the task remains `awaiting_review`. An Owner or organization Admin may assign it later with the manual endpoint or retry automatic assignment. A partial unique index allows only one `assigned` or `in_progress` review per evaluation. Completed and cancelled review rows remain as history, so a corrected resubmission creates a new review cycle without erasing the previous return. An approval or rejection is terminal for that evaluation and cannot be assigned another review cycle.
+
+The project Admin's [review recovery queue](review-recovery.md) identifies
+unassigned, cancelled, and ineligible review work. It supports automatic retry,
+manual assignment, and versioned reassignment while preserving prior cycles.
 
 Each review assignment stores the evaluation's submission time and a complete immutable copy of the submitted evaluation presented to that reviewer. Returned queue entries retain their original ordering context, and earlier review details remain historically accurate after the live evaluation is corrected. Disabling review for a project is serialized with assignment and decision mutations, then cancels its active reviews before recalculating tasks. Deactivating a Reviewer account also cancels all of that reviewer's active work, allowing safe reassignment without restoring stale authority after reactivation.
 

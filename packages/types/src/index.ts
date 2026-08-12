@@ -515,3 +515,49 @@ export type ReviewDetail = ReviewAssignment & {
   comments: ReviewComment[];
   history: ReviewHistoryEntry[];
 };
+
+export type ReviewRecoveryReason =
+  | "no_eligible_reviewer"
+  | "automatic_assignment_failed"
+  | "reviewer_inactive"
+  | "reviewer_membership_removed"
+  | "reviewer_ineligible"
+  | "review_assignment_cancelled"
+  | "stale_review_assignment"
+  | "awaiting_review_without_active_reviewer";
+
+export type ReviewRecoveryItem = {
+  evaluation_id: string;
+  organization_id: string;
+  project_id: string;
+  project_name: string;
+  task_id: string;
+  task_external_id: string;
+  task_status: TaskStatus;
+  evaluation_status: EvaluationStatus;
+  annotator_id: string;
+  annotator_display_name: string;
+  annotator_username: string;
+  active_review_id: string | null;
+  active_review_version: number | null;
+  current_reviewer_id: string | null;
+  current_reviewer_display_name: string | null;
+  previous_reviewer_display_name: string | null;
+  review_status: ReviewAssignmentStatus | null;
+  recovery_reason: ReviewRecoveryReason;
+  recovery_detail: string;
+  evaluation_created_at: string;
+  last_assignment_attempt: string | null;
+  review_cycle: number;
+  can_retry_automatic: boolean;
+  can_assign_manually: boolean;
+  can_reassign: boolean;
+};
+
+export type ReviewRecoveryReviewer = {
+  reviewer_id: string;
+  display_name: string;
+  username: string;
+  email: string;
+  active_review_count: number;
+};

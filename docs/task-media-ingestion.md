@@ -57,4 +57,5 @@ references are rejected.
 
 External cloud storage, uploads, signed URL resolution, import-file parsing,
 analytics, exports, reporting, dashboards, notifications, and calibration are
-outside Milestone 4. Milestone 5 has not started.
+outside Milestone 4. Assignment administration and review recovery are documented
+separately; Milestone 7 has not started.

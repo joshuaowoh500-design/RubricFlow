@@ -251,6 +251,11 @@ def test_review_required_activation_needs_eligible_organization_reviewer(
         json={"user_id": str(reviewer.id), "membership_role": "reviewer"},
     )
     assert reviewer_membership.status_code == 201, reviewer_membership.text
+    reviewer_project_membership = client.post(
+        f"/admin/projects/{workspace['project']['id']}/members",
+        json={"user_id": str(reviewer.id), "project_role": "reviewer"},
+    )
+    assert reviewer_project_membership.status_code == 201
     ready = client.get(f"/admin/projects/{workspace['project']['id']}/readiness").json()
     assert ready["ready_to_activate"] is True
     assert ready["active_reviewers"] == 1

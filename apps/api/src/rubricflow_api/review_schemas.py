@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -11,6 +12,10 @@ from rubricflow_api.review_models import ReviewAssignmentStatus, ReviewDecision
 
 class ManualReviewAssignment(StrictModel):
     reviewer_id: uuid.UUID
+
+
+class ReviewReassignment(ManualReviewAssignment):
+    version: int = Field(ge=0)
 
 
 class ReviewVersion(StrictModel):
@@ -111,3 +116,51 @@ class ReviewDetail(ReviewAssignmentRead):
     evaluation: EvaluationRead
     comments: list[ReviewCommentRead]
     history: list[ReviewHistoryRead]
+
+
+RecoveryReason = Literal[
+    "no_eligible_reviewer",
+    "automatic_assignment_failed",
+    "reviewer_inactive",
+    "reviewer_membership_removed",
+    "reviewer_ineligible",
+    "review_assignment_cancelled",
+    "stale_review_assignment",
+    "awaiting_review_without_active_reviewer",
+]
+
+
+class ReviewRecoveryItem(BaseModel):
+    evaluation_id: uuid.UUID
+    organization_id: uuid.UUID
+    project_id: uuid.UUID
+    project_name: str
+    task_id: uuid.UUID
+    task_external_id: str
+    task_status: str
+    evaluation_status: str
+    annotator_id: uuid.UUID
+    annotator_display_name: str
+    annotator_username: str
+    active_review_id: uuid.UUID | None
+    active_review_version: int | None
+    current_reviewer_id: uuid.UUID | None
+    current_reviewer_display_name: str | None
+    previous_reviewer_display_name: str | None
+    review_status: str | None
+    recovery_reason: RecoveryReason
+    recovery_detail: str
+    evaluation_created_at: datetime
+    last_assignment_attempt: datetime | None
+    review_cycle: int
+    can_retry_automatic: bool
+    can_assign_manually: bool
+    can_reassign: bool
+
+
+class ReviewRecoveryReviewer(BaseModel):
+    reviewer_id: uuid.UUID
+    display_name: str
+    username: str
+    email: str
+    active_review_count: int

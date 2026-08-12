@@ -83,19 +83,12 @@ def _active_project_member_count(
 
 
 def _active_reviewer_count(db: Session, project: Project) -> int:
-    return (
-        db.scalar(
-            select(func.count(OrganizationMembership.id))
-            .join(User, User.id == OrganizationMembership.user_id)
-            .where(
-                OrganizationMembership.organization_id == project.organization_id,
-                OrganizationMembership.membership_role == MembershipRole.REVIEWER,
-                OrganizationMembership.is_active.is_(True),
-                User.role == UserRole.REVIEWER,
-                User.is_active.is_(True),
-            )
-        )
-        or 0
+    return _active_project_member_count(
+        db,
+        project,
+        project_role=ProjectMembershipRole.REVIEWER,
+        organization_role=MembershipRole.REVIEWER,
+        user_role=UserRole.REVIEWER,
     )
 
 

@@ -21,6 +21,7 @@ import { AssignmentAdministration } from "../../../../components/assignment-admi
 import { EvaluationList } from "../../../../components/evaluation-list";
 import { ProjectCompletionSettings } from "../../../../components/project-completion-settings";
 import { ProjectOnboarding } from "../../../../components/project-onboarding";
+import { ReviewRecovery } from "../../../../components/review-recovery";
 import { EmptyState, ErrorState, LoadingState } from "../../../../components/request-state";
 import { RubricBuilder } from "../../../../components/rubric-builder";
 import { RubricLifecycleControls } from "../../../../components/rubric-lifecycle-controls";
@@ -28,7 +29,7 @@ import { RubricSummary } from "../../../../components/rubric-summary";
 import { TaskIngestion } from "../../../../components/task-ingestion";
 import { apiRequest } from "../../../../lib/auth";
 
-const sections = ["Overview", "Members", "Rubrics", "Task batches", "Tasks", "Assignments", "Evaluations"] as const;
+const sections = ["Overview", "Members", "Rubrics", "Task batches", "Tasks", "Assignments", "Evaluations", "Review recovery"] as const;
 type Section = (typeof sections)[number];
 
 export default function ProjectDetailPage() {
@@ -144,6 +145,7 @@ export default function ProjectDetailPage() {
       ) : null}
       {section === "Assignments" ? <AssignmentAdministration project={project} initialAssignmentPage={assignmentPage} tasks={tasks} batches={batches} members={members} onChanged={refreshReadiness} /> : null}
       {section === "Evaluations" ? <EvaluationList evaluations={evaluations} /> : null}
+      {section === "Review recovery" ? <ReviewRecovery project={project} /> : null}
       {error ? <div className="mt-6"><ErrorState message={error} /></div> : null}
     </DashboardShell>
   );

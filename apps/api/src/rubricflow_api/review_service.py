@@ -16,6 +16,8 @@ from rubricflow_api.domain_models import (
     Organization,
     OrganizationMembership,
     Project,
+    ProjectMembership,
+    ProjectMembershipRole,
     Task,
     TaskAssignment,
     TaskStatus,
@@ -42,7 +44,13 @@ ACTIVE_REVIEW_STATUSES = (
 )
 
 
-def eligible_reviewer(db: Session, organization_id: uuid.UUID, reviewer_id: uuid.UUID) -> User:
+def eligible_reviewer(
+    db: Session,
+    organization_id: uuid.UUID,
+    reviewer_id: uuid.UUID,
+    *,
+    project_id: uuid.UUID,
+) -> User:
     user = db.scalar(
         select(User)
         .where(
@@ -64,10 +72,22 @@ def eligible_reviewer(db: Session, organization_id: uuid.UUID, reviewer_id: uuid
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if user is None or membership is None:
+    project_membership = db.scalar(
+        select(ProjectMembership)
+        .where(
+            ProjectMembership.organization_id == organization_id,
+            ProjectMembership.project_id == project_id,
+            ProjectMembership.user_id == reviewer_id,
+            ProjectMembership.project_role == ProjectMembershipRole.REVIEWER,
+            ProjectMembership.is_active.is_(True),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if user is None or membership is None or project_membership is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Reviewer must be an active organization member",
+            detail="Reviewer must be an active organization and project member",
         )
     return user
 
@@ -125,6 +145,9 @@ def create_review_assignment(
     method: str,
     ip_address: str | None,
 ) -> ReviewAssignment:
+    db.scalar(
+        select(Organization).where(Organization.id == evaluation.organization_id).with_for_update()
+    )
     # This lock is shared with project-settings updates. It prevents a review
     # from being created from a stale `review_required=true` read while review
     # is concurrently disabled for the project.
@@ -136,6 +159,14 @@ def create_review_assignment(
     )
     if project is None or not project.review_required:
         raise HTTPException(status_code=409, detail="Evaluation does not require review")
+    evaluation = db.scalar(
+        select(EvaluationSession)
+        .where(EvaluationSession.id == evaluation.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if evaluation is None:
+        raise HTTPException(status_code=404, detail="Evaluation not found")
     if (
         evaluation.status is EvaluationStatus.REJECTED
         and not project.rejected_evaluations_count_as_valid
@@ -145,7 +176,12 @@ def create_review_assignment(
         raise HTTPException(status_code=409, detail="Evaluation is not ready for review")
     if reviewer_id == evaluation.annotator_id:
         raise HTTPException(status_code=422, detail="Annotators cannot review their own work")
-    eligible_reviewer(db, evaluation.organization_id, reviewer_id)
+    eligible_reviewer(
+        db,
+        evaluation.organization_id,
+        reviewer_id,
+        project_id=evaluation.project_id,
+    )
     if active_review_for_evaluation(db, evaluation.id) is not None:
         raise HTTPException(status_code=409, detail="Evaluation already has an active review")
     if terminal_review_for_evaluation(db, evaluation.id) is not None:
@@ -203,7 +239,11 @@ def create_review_assignment(
 
 
 def least_loaded_reviewer(
-    db: Session, *, organization_id: uuid.UUID, annotator_id: uuid.UUID
+    db: Session,
+    *,
+    organization_id: uuid.UUID,
+    project_id: uuid.UUID,
+    annotator_id: uuid.UUID,
 ) -> User | None:
     # The organization lock serializes automatic selection, making workload
     # counts stable across concurrent submissions in one tenant.
@@ -212,6 +252,7 @@ def least_loaded_reviewer(
         db.scalars(
             select(User)
             .join(OrganizationMembership, OrganizationMembership.user_id == User.id)
+            .join(ProjectMembership, ProjectMembership.user_id == User.id)
             .where(
                 User.role == UserRole.REVIEWER,
                 User.is_active.is_(True),
@@ -219,6 +260,10 @@ def least_loaded_reviewer(
                 OrganizationMembership.organization_id == organization_id,
                 OrganizationMembership.membership_role == MembershipRole.REVIEWER,
                 OrganizationMembership.is_active.is_(True),
+                ProjectMembership.organization_id == organization_id,
+                ProjectMembership.project_id == project_id,
+                ProjectMembership.project_role == ProjectMembershipRole.REVIEWER,
+                ProjectMembership.is_active.is_(True),
             )
             .order_by(OrganizationMembership.created_at, User.id)
         )
@@ -267,6 +312,7 @@ def ensure_automatic_review_assignment(
     reviewer = least_loaded_reviewer(
         db,
         organization_id=evaluation.organization_id,
+        project_id=evaluation.project_id,
         annotator_id=evaluation.annotator_id,
     )
     if reviewer is None:
@@ -291,11 +337,18 @@ def owned_review(
             (OrganizationMembership.organization_id == ReviewAssignment.organization_id)
             & (OrganizationMembership.user_id == reviewer_id),
         )
+        .join(
+            ProjectMembership,
+            (ProjectMembership.project_id == ReviewAssignment.project_id)
+            & (ProjectMembership.user_id == reviewer_id),
+        )
         .where(
             ReviewAssignment.id == review_id,
             ReviewAssignment.reviewer_id == reviewer_id,
             OrganizationMembership.membership_role == MembershipRole.REVIEWER,
             OrganizationMembership.is_active.is_(True),
+            ProjectMembership.project_role == ProjectMembershipRole.REVIEWER,
+            ProjectMembership.is_active.is_(True),
         )
     )
     if for_update:
@@ -312,6 +365,9 @@ def lock_review_for_mutation(
     db: Session, review_id: uuid.UUID, reviewer_id: uuid.UUID
 ) -> ReviewAssignment:
     scope = owned_review(db, review_id, reviewer_id)
+    db.scalar(
+        select(Organization).where(Organization.id == scope.organization_id).with_for_update()
+    )
     project = db.scalar(
         select(Project)
         .where(Project.id == scope.project_id)
@@ -321,6 +377,101 @@ def lock_review_for_mutation(
     if project is None or not project.review_required:
         raise HTTPException(status_code=409, detail="Project review is disabled")
     return owned_review(db, review_id, reviewer_id, for_update=True)
+
+
+def reassign_review(
+    db: Session,
+    *,
+    review_id: uuid.UUID,
+    reviewer_id: uuid.UUID,
+    expected_version: int,
+    assigned_by_id: uuid.UUID,
+    ip_address: str | None,
+    method: str = "manual",
+) -> ReviewAssignment:
+    scope = db.get(ReviewAssignment, review_id)
+    if scope is None:
+        raise HTTPException(status_code=404, detail="Review not found")
+    db.scalar(
+        select(Organization).where(Organization.id == scope.organization_id).with_for_update()
+    )
+    project = db.scalar(
+        select(Project)
+        .where(Project.id == scope.project_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if project is None or not project.review_required:
+        raise HTTPException(status_code=409, detail="Project review is disabled")
+    if reviewer_id == scope.reviewer_id:
+        raise HTTPException(status_code=409, detail="Select a different Reviewer")
+    eligible_reviewer(
+        db,
+        scope.organization_id,
+        reviewer_id,
+        project_id=scope.project_id,
+    )
+    review = db.scalar(
+        select(ReviewAssignment)
+        .where(ReviewAssignment.id == review_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if review is None:
+        raise HTTPException(status_code=404, detail="Review not found")
+    require_review_version(review, expected_version)
+    require_active_review(review)
+    evaluation = db.scalar(
+        select(EvaluationSession)
+        .where(EvaluationSession.id == review.evaluation_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if evaluation is None:
+        raise HTTPException(status_code=404, detail="Evaluation not found")
+    if terminal_review_for_evaluation(db, evaluation.id) is not None:
+        raise HTTPException(status_code=409, detail="Evaluation review is already terminal")
+    previous_status = review.status
+    review.status = ReviewAssignmentStatus.CANCELLED.value
+    review.lock_version += 1
+    record_history(
+        db,
+        review,
+        action="cancelled",
+        previous_status=previous_status,
+        new_status=review.status,
+        comments_snapshot=comments_snapshot(db, review.id),
+    )
+    record_audit_event(
+        db,
+        "review_reassigned_previous_cancelled",
+        True,
+        user_id=assigned_by_id,
+        ip_address=ip_address,
+        details={"review_assignment_id": str(review.id), "reviewer_id": str(review.reviewer_id)},
+    )
+    db.flush()
+    successor = create_review_assignment(
+        db,
+        evaluation=evaluation,
+        reviewer_id=reviewer_id,
+        assigned_by_id=assigned_by_id,
+        method=method,
+        ip_address=ip_address,
+    )
+    record_audit_event(
+        db,
+        "review_reassigned",
+        True,
+        user_id=assigned_by_id,
+        ip_address=ip_address,
+        details={
+            "previous_review_assignment_id": str(review.id),
+            "review_assignment_id": str(successor.id),
+            "evaluation_id": str(evaluation.id),
+        },
+    )
+    return successor
 
 
 def require_review_version(review: ReviewAssignment, expected_version: int) -> None:

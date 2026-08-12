@@ -58,6 +58,8 @@ request "$admin_cookie" POST "/admin/organizations/$organization_id/members" \
   "{\"user_id\":\"$reviewer_id\",\"membership_role\":\"reviewer\"}" > /dev/null
 request "$admin_cookie" POST "/admin/projects/$project_id/members" \
   "{\"user_id\":\"$annotator_id\",\"project_role\":\"annotator\"}" > /dev/null
+request "$admin_cookie" POST "/admin/projects/$project_id/members" \
+  "{\"user_id\":\"$reviewer_id\",\"project_role\":\"reviewer\"}" > /dev/null
 
 task="$(request "$admin_cookie" POST "/admin/projects/$project_id/tasks" \
   '{"external_id":"phase-five-review-task","task_type":"text","source_payload":{"prompt":"Review me"},"priority":10}')"
