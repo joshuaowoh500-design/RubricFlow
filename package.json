@@ -10,6 +10,7 @@
     "build": "pnpm --filter @rubricflow/web build",
     "dev": "pnpm --filter @rubricflow/web dev",
     "lint": "pnpm --filter @rubricflow/web lint",
+    "e2e": "pnpm --filter @rubricflow/web e2e",
     "test": "pnpm --filter @rubricflow/web test",
     "typecheck": "pnpm --recursive --if-present typecheck"
   },

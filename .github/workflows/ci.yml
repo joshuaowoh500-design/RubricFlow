@@ -49,6 +49,73 @@ jobs:
       - run: ruff check apps/api
       - run: pytest apps/api/tests
 
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: rubricflow
+          POSTGRES_PASSWORD: local_development_only
+          POSTGRES_DB: rubricflow_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rubricflow -d rubricflow_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://rubricflow:local_development_only@localhost:5432/rubricflow_e2e
+      JWT_SIGNING_SECRET: milestone-10-ci-only-secret-with-at-least-32-bytes
+      CORS_ORIGINS: http://127.0.0.1:3000
+      ADMIN_BOOTSTRAP_EMAIL: e2e-owner@example.test
+      ADMIN_BOOTSTRAP_USERNAME: e2e-owner
+      ADMIN_BOOTSTRAP_PASSWORD: E2EOwnerPassword1!
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
+      E2E_API_URL: http://127.0.0.1:8000
+      E2E_WEB_URL: http://127.0.0.1:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: corepack enable
+      - run: pip install -e 'apps/api[dev]'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: sh scripts/reset-e2e-db.sh
+      - name: Start API and web application
+        run: |
+          uvicorn rubricflow_api.main:app --app-dir apps/api/src --host 127.0.0.1 --port 8000 > /tmp/rubricflow-e2e-api.log 2>&1 &
+          echo $! > /tmp/rubricflow-e2e-api.pid
+          pnpm --filter @rubricflow/web dev > /tmp/rubricflow-e2e-web.log 2>&1 &
+          echo $! > /tmp/rubricflow-e2e-web.pid
+          curl --fail --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/health
+          curl --fail --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:3000/login
+      - run: pnpm e2e
+      - name: Upload browser failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: milestone-10-playwright-artifacts
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+            /tmp/rubricflow-e2e-api.log
+            /tmp/rubricflow-e2e-web.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Stop E2E services
+        if: always()
+        run: |
+          test ! -f /tmp/rubricflow-e2e-web.pid || kill "$(cat /tmp/rubricflow-e2e-web.pid)" || true
+          test ! -f /tmp/rubricflow-e2e-api.pid || kill "$(cat /tmp/rubricflow-e2e-api.pid)" || true
+
   compose:
     runs-on: ubuntu-latest
     steps:
