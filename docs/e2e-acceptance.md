@@ -34,7 +34,7 @@ export ADMIN_BOOTSTRAP_PASSWORD='E2EOwnerPassword1!'
 export NEXT_PUBLIC_API_URL='http://127.0.0.1:8000'
 pip install -e 'apps/api[dev]'
 pnpm install
-pnpm exec playwright install chromium
+pnpm --filter @rubricflow/web exec playwright install chromium
 sh scripts/reset-e2e-db.sh
 ```
 
@@ -60,7 +60,7 @@ The dedicated `e2e` GitHub Actions job provisions PostgreSQL 17, migrates and se
 On failure, CI retains the Playwright HTML report, traces, screenshots, videos, and API/web logs for 14 days in the `milestone-10-playwright-artifacts` artifact. Download the artifact, open `apps/web/playwright-report/index.html`, or inspect a trace with:
 
 ```sh
-pnpm exec playwright show-trace apps/web/test-results/<failed-test>/trace.zip
+pnpm --filter @rubricflow/web exec playwright show-trace apps/web/test-results/<failed-test>/trace.zip
 ```
 
 Playwright retries once in CI and does not retry locally. A repeated failure must be treated as a regression; do not mask it with higher retry counts or arbitrary sleeps.

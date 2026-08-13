@@ -87,7 +87,7 @@ jobs:
       - run: corepack enable
       - run: pip install -e 'apps/api[dev]'
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm --filter @rubricflow/web exec playwright install --with-deps chromium
       - run: sh scripts/reset-e2e-db.sh
       - name: Start API and web application
         run: |
