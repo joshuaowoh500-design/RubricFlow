@@ -2,22 +2,33 @@
 
 Mandatory Milestone 10 adds a real Chromium acceptance journey with Playwright. The suite exercises the deployed web UI and API together; it does not mock application requests.
 
-The suite contains 11 serial tests for Owner/Admin, Organization Admin, Annotator, and Reviewer roles.
+The suite contains 16 serial tests for Owner/Admin, Organization Admin, two Annotators, and two Reviewers.
 
 ## Covered workflow
 
 The serial acceptance journey deliberately shares the state created by its first setup step. It covers:
 
-- Admin navigation, project context, task totals and refresh behavior.
+- Owner organization/project creation, readiness blocking, Admin navigation, project context, task totals, and refresh behavior.
+- Admin-list search and pagination with URL, reload, and browser-history persistence.
+- Workforce account creation, search/filtering, organization/project membership, editing, deactivation, and removal.
 - Organization Admin sign-in, authorized organization/project context, and non-disclosing cross-organization denial.
-- Admin task validation and the published-rubric lifecycle boundary.
+- Structured-media validation, atomic multimodal batch creation, task editing/cancellation/removal, and atomic failure reporting.
+- Published-rubric immutability and cloned-version metadata, instructions, playback/rejection guidance, select options, criterion ordering, and publication.
 - Individual and atomic bulk assignment creation, workload context, search/filter refresh, reassignment, and cancellation.
 - Annotator queue pagination and refresh, required-response validation, autosave, and submission.
 - Reviewer assignment, return-for-correction, Annotator recovery and resubmission, then approval.
 - Admin Review Recovery after Reviewer deactivation, structured reason display, manual recovery, and replacement Reviewer queue visibility.
-- Role-denied direct URLs, cross-user isolation, inactivity warning/continuation/automatic expiration, Admin exclusion from the idle policy, narrow-viewport navigation, landmarks, keyboard focus, and logout.
+- Role-denied direct URLs, cross-user/tenant isolation, deactivated-session denial, inactivity warning/continuation/automatic expiration, and Admin exclusion from the idle policy.
+- Narrow-viewport navigation, semantic landmarks, keyboard focus, labeled controls, and logout.
+- A post-journey API audit of tasks, assignment history and active uniqueness, terminal review state, review-recovery history, and duplicate-active-review prevention.
 
-The setup uses the public API only to create deterministic prerequisite records. User-visible operations and assertions run in Chromium. Twelve assigned tasks force a second Annotator queue page.
+The setup uses the public API only to create deterministic prerequisite records. User-visible operations and assertions run in Chromium. Twelve assigned tasks force a second Annotator queue page, and eleven extra organizations force a second Admin page.
+
+## Environment architecture and roles
+
+GitHub Actions provisions a disposable PostgreSQL 17 service, applies the real Alembic migrations, bootstraps the synthetic Owner, starts the FastAPI and Next.js development servers, and waits for both health endpoints before launching Chromium. The fixture then creates an isolated second organization and deterministic accounts for Owner, Organization Admin, Annotator A, Annotator B, Reviewer A, and Reviewer B. Browser authentication uses the same cookie/session and authorization paths as the product.
+
+The serial journey is intentional: it carries one evaluation from annotation through return, correction, approval, and a separate review-recovery scenario. The database is reset once before the suite, and the final integrity audit validates the accumulated history rather than recreating a disconnected state for each screen.
 
 ## Isolation and fixture policy
 
@@ -70,6 +81,14 @@ pnpm --filter @rubricflow/web exec playwright show-trace apps/web/test-results/<
 
 Playwright does not retry this stateful acceptance journey. A failure must be treated as a regression; do not mask it with retries or arbitrary sleeps.
 
+## Troubleshooting
+
+- If reset refuses to run, confirm the database URL ends in `/rubricflow_e2e`; the guard intentionally rejects every other database name.
+- If service readiness fails, inspect the retained API and web logs before rerunning. A healthy API responds on `/health`, while the web server must serve `/login` from the same hostname configured in CORS.
+- If a selector fails, inspect the trace's accessibility snapshot and prefer the control's role or label. Do not replace it with a timing delay or page-layout selector.
+- If a serial test fails, treat all later tests as not executed. Reset the database and rerun the complete journey after correcting the first failure.
+- For clock-controlled timeout failures, verify the logout network response and the following protected navigation; the production 8-minute warning and 10-minute expiration constants are not shortened.
+
 ## Defects found and corrected
 
 Browser acceptance exposed and corrected test/integration defects before completion:
@@ -81,6 +100,7 @@ Browser acceptance exposed and corrected test/integration defects before complet
 - Stateful queue navigation could refresh before the preceding page request completed; the suite now waits for the visible page transition.
 - Fixture creation initially added unassigned administration tasks before project activation and correctly failed readiness; readiness/activation now precedes those later workflow fixtures.
 - Clock-controlled redirect assertions conflated the router scheduler with session invalidation; the test now proves the logout response succeeds and the next protected request redirects to login.
+- Final acceptance review found important workflow assertions absent from the initial suite; browser-created onboarding, workforce lifecycle, rubric configuration, atomic task administration, Admin URL pagination, deactivated-route denial, and persisted-state invariants are now explicit regression tests.
 
 No broad product redesign or database change was required.
 
