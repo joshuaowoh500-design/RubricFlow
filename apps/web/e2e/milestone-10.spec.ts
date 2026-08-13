@@ -73,6 +73,7 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await expect(page.getByText("Page 2 of 2")).toBeVisible();
     await page.getByRole("button", { name: "Previous" }).click();
+    await expect(page.getByText("Page 1 of 2")).toBeVisible();
     await page.getByRole("button", { name: "Refresh" }).click();
     await page.getByRole("link", { name: "e2e-task-01" }).click();
     await page.getByRole("button", { name: "Submit evaluation" }).click();
