@@ -101,6 +101,7 @@ Browser acceptance exposed and corrected test/integration defects before complet
 - Fixture creation initially added unassigned administration tasks before project activation and correctly failed readiness; readiness/activation now precedes those later workflow fixtures.
 - Clock-controlled redirect assertions conflated the router scheduler with session invalidation; the test now proves the logout response succeeds and the next protected request redirects to login.
 - Final acceptance review found important workflow assertions absent from the initial suite; browser-created onboarding, workforce lifecycle, rubric configuration, atomic task administration, Admin URL pagination, deactivated-route denial, and persisted-state invariants are now explicit regression tests.
+- Admin organization search updated the server-side result but did not immediately commit the normalized search to the browser URL. The form now synchronizes both states in the same submission, with Chromium coverage for URL persistence.
 
 No broad product redesign or database change was required.
 
