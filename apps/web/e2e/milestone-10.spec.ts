@@ -76,7 +76,10 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await expect(page).toHaveURL(/page=2/);
     await page.reload();
     await expect(page.getByText(/Page 2 of 2/)).toBeVisible();
-    await page.getByRole("link", { name: "Home", exact: true }).click();
+    await page
+      .getByRole("navigation", { name: "Primary navigation" })
+      .getByRole("link", { name: "Home", exact: true })
+      .click();
     await page.goBack();
     await expect(page.getByText(/Page 2 of 2/)).toBeVisible();
     await page.goForward();
