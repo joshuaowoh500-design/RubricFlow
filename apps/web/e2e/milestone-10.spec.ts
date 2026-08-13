@@ -70,7 +70,7 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await login(page, accounts.annotator);
     await page.getByLabel("Queue page size").selectOption("10");
     await expect(page.getByText("Page 1 of 2")).toBeVisible();
-    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
     await expect(page.getByText("Page 2 of 2")).toBeVisible();
     await page.getByRole("button", { name: "Previous" }).click();
     await page.getByRole("button", { name: "Refresh" }).click();
