@@ -68,13 +68,13 @@ jobs:
     env:
       DATABASE_URL: postgresql+psycopg://rubricflow:local_development_only@localhost:5432/rubricflow_e2e
       JWT_SIGNING_SECRET: milestone-10-ci-only-secret-with-at-least-32-bytes
-      CORS_ORIGINS: http://127.0.0.1:3000
+      CORS_ORIGINS: http://localhost:3000
       ADMIN_BOOTSTRAP_EMAIL: e2e-owner@example.com
       ADMIN_BOOTSTRAP_USERNAME: e2e-owner
       ADMIN_BOOTSTRAP_PASSWORD: E2EOwnerPassword1!
-      NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
-      E2E_API_URL: http://127.0.0.1:8000
-      E2E_WEB_URL: http://127.0.0.1:3000
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      E2E_API_URL: http://localhost:8000
+      E2E_WEB_URL: http://localhost:3000
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -95,8 +95,8 @@ jobs:
           echo $! > /tmp/rubricflow-e2e-api.pid
           pnpm --filter @rubricflow/web dev > /tmp/rubricflow-e2e-web.log 2>&1 &
           echo $! > /tmp/rubricflow-e2e-web.pid
-          curl --fail --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/health
-          curl --fail --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:3000/login
+          curl --fail --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8000/health
+          curl --fail --retry 30 --retry-delay 2 --retry-all-errors http://localhost:3000/login
       - run: pnpm e2e
       - name: Upload browser failure artifacts
         if: failure()

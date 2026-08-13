@@ -7,7 +7,12 @@ async function login(page: Page, account: { email: string; password: string }) {
   await page.getByLabel("Email").fill(account.email);
   await page.getByLabel("Password").fill(account.password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).not.toHaveURL(/\/login$/);
+  const dashboard = account.email.includes("owner")
+    ? /\/admin(?:\?|$)/
+    : account.email.includes("reviewer")
+      ? /\/reviewer(?:\?|$)/
+      : /\/annotator(?:\?|$)/;
+  await expect(page).toHaveURL(dashboard);
 }
 
 test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
@@ -15,7 +20,7 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
 
   test.beforeAll(async ({ playwright }) => {
     const context = await playwright.request.newContext({
-      baseURL: process.env.E2E_API_URL ?? "http://127.0.0.1:8000",
+      baseURL: process.env.E2E_API_URL ?? "http://localhost:8000",
     });
     seed = await seedAcceptanceJourney(context);
     await context.dispose();
