@@ -10,7 +10,11 @@ export default async function WorkforcePage({
 }) {
   const query = await searchParams;
   return (
-    <DashboardShell title="Workforce management">
+    <DashboardShell
+      breadcrumbs={[{ label: "Home", href: "/admin" }, { label: "Workforce" }]}
+      context={query.organization_id ? { organization: { id: query.organization_id } } : undefined}
+      title="Workforce management"
+    >
       <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 className="text-2xl font-semibold">People and memberships</h2>

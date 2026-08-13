@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReviewDecision, ReviewDetail } from "@rubricflow/types";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, apiRequest } from "../lib/auth";
@@ -71,6 +72,7 @@ export function ReviewDetailView({ reviewId }: { reviewId: string }) {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4"><div><p className="text-sm uppercase tracking-wide text-sky-400">{review.assignment_method} assignment</p><p className="mt-1 capitalize">{review.decision || review.status.replaceAll("_", " ")}</p></div>{review.status === "assigned" ? <button className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50" disabled={busy} onClick={start} type="button">{busy ? "Starting…" : "Start review"}</button> : null}</div>
+      {!active ? <p className="rounded-lg border border-emerald-900 bg-emerald-950/30 p-3 text-sm text-emerald-200" role="status">Review decision recorded. <Link className="font-semibold underline" href="/reviewer">Return to the review queue</Link>.</p> : null}
       {error ? <ErrorState message={error} /> : null}
       <ReadOnlyEvaluationDetail evaluation={review.evaluation} />
       <ReviewCommentEditor comments={pendingComments} criteria={review.evaluation.rubric.criteria} disabled={!active || busy} onChange={setPendingComments} onSave={saveComments} saving={busy} />

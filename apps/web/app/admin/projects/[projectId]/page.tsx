@@ -12,6 +12,7 @@ import type {
   Task,
   TaskBatch,
 } from "@rubricflow/types";
+import Link from "next/link";
 import { FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 
@@ -29,14 +30,15 @@ import { TaskIngestion } from "../../../../components/task-ingestion";
 import type { TaskListFilters } from "../../../../components/task-ingestion";
 import { apiRequest } from "../../../../lib/auth";
 import { positiveInt, replaceListQuery } from "../../../../lib/list-state";
+import { PROJECT_SECTIONS, projectSectionFromQuery, projectSectionHref, type ProjectSection } from "../../../../lib/navigation";
 import { PaginationControls } from "../../../../components/pagination-controls";
-
-const sections = ["Overview", "Members", "Rubrics", "Task batches", "Tasks", "Assignments", "Evaluations", "Review recovery"] as const;
-type Section = (typeof sections)[number];
 
 export default function ProjectDetailPage() {
   const projectId = useParams<{ projectId: string }>().projectId;
-  const [section, setSection] = useState<Section>("Overview");
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const section = projectSectionFromQuery(searchParams.get("section"));
   const [project, setProject] = useState<Project | null>(null);
   const [readiness, setReadiness] = useState<ProjectReadiness | null>(null);
   const [memberPage, setMemberPage] = useState<Page<ProjectMembership>>({ items: [], page: 1, page_size: 10, total: 0, pages: 0 });
@@ -57,6 +59,18 @@ export default function ProjectDetailPage() {
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  function sectionHref(nextSection: ProjectSection, focus?: string): string {
+    return projectSectionHref(pathname, searchParams.toString(), nextSection, focus);
+  }
+
+  useEffect(() => {
+    if (section !== "overview" || searchParams.get("focus") !== "settings") return;
+    const timer = globalThis.setTimeout(() => {
+      document.getElementById("project-settings")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 0);
+    return () => globalThis.clearTimeout(timer);
+  }, [searchParams, section]);
 
   const refreshReadiness = useCallback(async () => {
     const next = await apiRequest<ProjectReadiness>(
@@ -96,35 +110,33 @@ export default function ProjectDetailPage() {
   }, [projectId]);
 
   function navigateForOnboarding(action: ProjectReadinessAction) {
-    const destinations: Record<ProjectReadinessAction, Section> = {
-      settings: "Overview",
-      workforce: "Members",
-      rubrics: "Rubrics",
-      tasks: "Tasks",
-      assignments: "Assignments",
+    const destinations: Record<ProjectReadinessAction, ProjectSection> = {
+      settings: "overview",
+      workforce: "members",
+      rubrics: "rubrics",
+      tasks: "tasks",
+      assignments: "assignments",
     };
-    setSection(destinations[action]);
-    if (action === "settings") {
-      globalThis.setTimeout(() => {
-        document.getElementById("project-settings")?.scrollIntoView({
-          behavior: "smooth",
-          block: "start",
-        });
-      }, 0);
-    }
+    router.push(sectionHref(destinations[action], action === "settings" ? "settings" : undefined));
   }
 
   if (loading) return <DashboardShell title="Project"><LoadingState /></DashboardShell>;
   if (!project) return <DashboardShell title="Project"><ErrorState message={error || "Project not found."} /></DashboardShell>;
 
   return (
-    <DashboardShell title={project.name}>
-      <div className="mb-8 flex flex-wrap gap-2 border-b border-slate-800 pb-4">
-        {sections.map((item) => (
-          <button key={item} onClick={() => setSection(item)} className={`rounded-lg px-3 py-2 text-sm ${section === item ? "bg-sky-500 font-semibold text-slate-950" : "bg-slate-900 text-slate-300"}`}>{item}</button>
+    <DashboardShell
+      breadcrumbs={[{ label: "Home", href: "/admin" }, { label: "Organizations", href: "/admin/organizations" }, { label: "Organization", href: `/admin/organizations/${project.organization_id}/projects` }, { label: "Project" }, { label: PROJECT_SECTIONS.find((item) => item.key === section)?.label ?? "Overview" }]}
+      context={{ organization: { id: project.organization_id }, project: { id: project.id, name: project.name } }}
+      title={project.name}
+    >
+      <nav aria-label="Project sections" className="mb-8 overflow-x-auto border-b border-slate-800 pb-4">
+        <ul className="flex min-w-max gap-2">
+        {PROJECT_SECTIONS.map((item) => (
+          <li key={item.key}><Link aria-current={section === item.key ? "page" : undefined} href={sectionHref(item.key)} className={`inline-flex rounded-lg px-3 py-2 text-sm ${section === item.key ? "bg-sky-500 font-semibold text-slate-950" : "bg-slate-900 text-slate-300 hover:text-white"}`}>{item.label}</Link></li>
         ))}
-      </div>
-      {section === "Overview" ? (
+        </ul>
+      </nav>
+      {section === "overview" ? (
         <Overview
           onChange={setProject}
           onNavigate={navigateForOnboarding}
@@ -134,16 +146,16 @@ export default function ProjectDetailPage() {
           refreshReadiness={refreshReadiness}
         />
       ) : null}
-      {section === "Members" ? <MemberList initialPage={memberPage} onPageChange={setMemberPage} projectId={projectId} /> : null}
-      {section === "Rubrics" ? (
+      {section === "members" ? <MemberList initialPage={memberPage} onPageChange={setMemberPage} projectId={projectId} /> : null}
+      {section === "rubrics" ? (
         <Rubrics
           initialRubrics={rubrics}
           onChanged={refreshReadiness}
           projectId={projectId}
         />
       ) : null}
-      {section === "Task batches" ? <Batches projectId={projectId} initialPage={batchPage} onCreated={(batch) => setBatchOptions((current) => [batch, ...current])} onPageChange={setBatchPage} /> : null}
-      {section === "Tasks" ? (
+      {section === "task-batches" ? <Batches projectId={projectId} initialPage={batchPage} onCreated={(batch) => setBatchOptions((current) => [batch, ...current])} onPageChange={setBatchPage} /> : null}
+      {section === "tasks" ? (
         <TaskIngestion
           batches={batchOptions}
           onBatchesChanged={setBatchOptions}
@@ -157,9 +169,9 @@ export default function ProjectDetailPage() {
           tasks={tasks}
         />
       ) : null}
-      {section === "Assignments" ? <AssignmentAdministration project={project} initialAssignmentPage={assignmentPage} tasks={taskOptions} batches={batchOptions} members={memberOptions} onChanged={refreshReadiness} /> : null}
-      {section === "Evaluations" ? <EvaluationAdministration batches={batchOptions} members={memberOptions} projectId={projectId} tasks={taskOptions} /> : null}
-      {section === "Review recovery" ? <ReviewRecovery project={project} /> : null}
+      {section === "assignments" ? <AssignmentAdministration project={project} initialAssignmentPage={assignmentPage} tasks={taskOptions} batches={batchOptions} members={memberOptions} onChanged={refreshReadiness} /> : null}
+      {section === "evaluations" ? <EvaluationAdministration batches={batchOptions} members={memberOptions} projectId={projectId} tasks={taskOptions} /> : null}
+      {section === "review-recovery" ? <ReviewRecovery project={project} /> : null}
       {error ? <div className="mt-6"><ErrorState message={error} /></div> : null}
     </DashboardShell>
   );

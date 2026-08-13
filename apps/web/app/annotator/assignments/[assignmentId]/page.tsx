@@ -34,7 +34,10 @@ export default function AssignedTaskPage() {
   }, [assignmentId]);
 
   return (
-    <DashboardShell title="Evaluation workspace">
+    <DashboardShell
+      breadcrumbs={[{ label: "Task queue", href: "/annotator" }, { label: evaluation?.task.external_id ?? "Current task" }]}
+      title={evaluation?.task.external_id ?? "Evaluation workspace"}
+    >
       {loading ? <LoadingState /> : null}
       {error ? <ErrorState message={error} /> : null}
       {evaluation ? <EvaluationWorkspace initialEvaluation={evaluation} navigation={navigation} /> : null}

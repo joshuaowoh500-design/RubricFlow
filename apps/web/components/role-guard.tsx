@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { ApiError, dashboardPathForRole, getCurrentUser } from "../lib/auth";
 import { AuthenticatedIdleSession } from "./annotator-idle-session";
 
-export function RoleGuard({ role, children }: { role: UserRole; children: ReactNode }) {
+export function RoleGuard({ role, children }: { role?: UserRole; children: ReactNode }) {
   const router = useRouter();
   const [authenticatedRole, setAuthenticatedRole] = useState<UserRole | null>(null);
 
@@ -17,7 +17,7 @@ export function RoleGuard({ role, children }: { role: UserRole; children: ReactN
     getCurrentUser()
       .then((user) => {
         if (!active) return;
-        if (user.role !== role) {
+        if (role && user.role !== role) {
           router.replace(dashboardPathForRole(user.role));
           return;
         }

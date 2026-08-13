@@ -61,4 +61,16 @@ describe("Admin page role enforcement", () => {
     expect(await screen.findByText("Admin workforce")).toBeInTheDocument();
     expect(replace).not.toHaveBeenCalled();
   });
+
+  it("allows any authenticated role through shared account routes", async () => {
+    vi.mocked(getCurrentUser).mockResolvedValue(authenticatedUser("reviewer"));
+    render(
+      <RoleGuard>
+        <p>Account profile</p>
+      </RoleGuard>,
+    );
+
+    expect(await screen.findByText("Account profile")).toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+  });
 });

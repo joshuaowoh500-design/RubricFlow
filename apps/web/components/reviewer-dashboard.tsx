@@ -40,7 +40,7 @@ export function ReviewerDashboard() {
   function applySearch(event: FormEvent) { event.preventDefault(); setLoading(true); setError(""); setPage(1); setSearch(searchDraft.trim()); setRefreshKey((value) => value + 1); }
 
   return (
-    <DashboardShell title="Reviewer dashboard">
+    <DashboardShell breadcrumbs={[{ label: "Review queue" }]} title="Reviewer dashboard">
       <header><h2 className="text-2xl font-semibold">Evaluation review queue</h2><p className="mt-2 text-slate-400">Validate submitted evaluations and return precise, auditable feedback.</p></header>
       <form className="my-6 grid gap-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4 md:grid-cols-[1fr_auto_auto_auto]" onSubmit={applySearch}>
         <input aria-label="Search reviews" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" onChange={(event) => setSearchDraft(event.target.value)} placeholder="Search task, project, rubric, or annotator" value={searchDraft} />
