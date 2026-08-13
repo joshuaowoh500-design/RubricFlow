@@ -28,9 +28,10 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
 
   test("admin can navigate the operational workspace and observe deterministic pagination", async ({ page }) => {
     await login(page, accounts.owner);
-    await expect(page.getByRole("navigation", { name: "Primary navigation" })).toBeVisible();
+    const primaryNavigation = page.getByRole("navigation", { name: "Primary navigation" });
+    await expect(primaryNavigation).toBeVisible();
     for (const name of ["Home", "Organizations", "Workforce", "Account"]) {
-      await expect(page.getByRole("link", { name })).toBeVisible();
+      await expect(primaryNavigation.getByRole("link", { name, exact: true })).toBeVisible();
     }
     await page.goto(`/admin/projects/${seed.projectId}`);
     await expect(page.getByRole("heading", { name: "E2E Quality Project" })).toBeVisible();
