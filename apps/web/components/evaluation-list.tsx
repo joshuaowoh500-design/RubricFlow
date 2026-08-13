@@ -28,8 +28,8 @@ export function EvaluationList({ evaluations }: { evaluations: AdminEvaluationSu
                   {evaluation.task_external_id}
                 </Link>
               </td>
-              <td className="p-3 font-mono text-xs">{evaluation.annotator_id}</td>
-              <td className="p-3 capitalize">{evaluation.status}</td>
+              <td className="p-3">{evaluation.annotator_display_name}<span className="block text-xs text-slate-400">@{evaluation.annotator_username}</span></td>
+              <td className="p-3 capitalize">{evaluation.status}<span className="block text-xs text-slate-400">Review {evaluation.review_status ?? "none"}</span></td>
               <td className="p-3">{evaluation.completed_at ? new Date(evaluation.completed_at).toLocaleString() : "—"}</td>
               <td className="p-3 font-mono text-xs">{evaluation.batch_id || "—"}</td>
               <td className="p-3">v{evaluation.rubric_version}</td>

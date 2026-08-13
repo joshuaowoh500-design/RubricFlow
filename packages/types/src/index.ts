@@ -244,6 +244,7 @@ export type TaskBatch = {
   description: string | null;
   status: "draft" | "active" | "completed" | "archived";
   created_at: string;
+  task_count?: number;
 };
 
 export type Assignment = {
@@ -447,10 +448,13 @@ export type AdminEvaluationSummary = {
   task_external_id: string;
   task_id: string;
   annotator_id: string;
+  annotator_display_name: string;
+  annotator_username: string;
   status: EvaluationStatus;
   completed_at: string | null;
   batch_id: string | null;
   rubric_version: number;
+  review_status: ReviewAssignmentStatus | null;
 };
 
 export type AdminEvaluationDetail = Evaluation & {

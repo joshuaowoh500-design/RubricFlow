@@ -1,9 +1,11 @@
 "use client";
 
-import type { MediaItem, Project, Task, TaskBatch, TaskType } from "@rubricflow/types";
-import { FormEvent, useState } from "react";
+import type { MediaItem, Page, Project, Task, TaskBatch, TaskStatus, TaskType } from "@rubricflow/types";
+import { FormEvent, useEffect, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { apiRequest } from "../lib/auth";
+import { allowedValue, positiveInt, replaceListQuery, uuidValue } from "../lib/list-state";
 import {
   draftFromTask,
   newTaskDraft,
@@ -15,24 +17,43 @@ import {
 } from "../lib/task-ingestion";
 import { EmptyState, ErrorState } from "./request-state";
 import { TaskStatusBadge } from "./task-status-badge";
+import { PaginationControls } from "./pagination-controls";
 
 type Props = {
   project: Project;
   batches: TaskBatch[];
   tasks: Task[];
+  taskPage: Page<Task>;
+  taskLoading: boolean;
+  onTaskPage: (page: number, filters?: TaskListFilters) => void;
+  onTasksRefresh: (filters?: TaskListFilters) => Promise<void>;
   onBatchesChanged: (batches: TaskBatch[]) => void;
   onTasksChanged: (tasks: Task[]) => void;
   onReadinessChanged: () => Promise<unknown>;
+};
+
+export type TaskListFilters = {
+  search: string;
+  status: string;
+  batchId: string;
+  taskType: string;
 };
 
 export function TaskIngestion({
   project,
   batches,
   tasks,
+  taskPage,
+  taskLoading,
+  onTaskPage,
+  onTasksRefresh,
   onBatchesChanged,
   onTasksChanged,
   onReadinessChanged,
 }: Props) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const taskType = projectTaskType[project.project_type];
   const [mode, setMode] = useState<"individual" | "batch">("individual");
   const [draft, setDraft] = useState(() => newTaskDraft(taskType));
@@ -45,6 +66,36 @@ export function TaskIngestion({
   const [submitting, setSubmitting] = useState(false);
   const [editingId, setEditingId] = useState("");
   const [editingDraft, setEditingDraft] = useState<TaskDraft | null>(null);
+  const [listSearch, setListSearch] = useState(() => searchParams.get("taskSearch") ?? "");
+  const [listStatus, setListStatus] = useState<string>(() => allowedValue(searchParams.get("taskStatus"), ["", "pending", "assigned", "in_progress", "awaiting_review", "completed", "cancelled"] as const, ""));
+  const [listBatchId, setListBatchId] = useState(() => uuidValue(searchParams.get("taskBatch")));
+  const [listTaskType, setListTaskType] = useState<string>(() => allowedValue(searchParams.get("taskType"), ["", taskType] as const, ""));
+  const queryString = searchParams.toString();
+
+  const listFilters = { search: listSearch, status: listStatus, batchId: listBatchId, taskType: listTaskType };
+
+  useEffect(() => {
+    router.replace(replaceListQuery(pathname, new URLSearchParams(globalThis.location.search), {
+      taskPage: taskPage.page,
+      taskSearch: listSearch.trim(),
+      taskStatus: listStatus,
+      taskBatch: listBatchId,
+      taskType: listTaskType,
+    }), { scroll: false });
+  }, [listBatchId, listSearch, listStatus, listTaskType, pathname, router, taskPage.page]);
+
+  useEffect(() => {
+    const timer = globalThis.setTimeout(() => { const current = new URLSearchParams(queryString); setListSearch(current.get("taskSearch") ?? ""); setListStatus(allowedValue(current.get("taskStatus"), ["", "pending", "assigned", "in_progress", "awaiting_review", "completed", "cancelled"] as const, "")); setListBatchId(uuidValue(current.get("taskBatch"))); setListTaskType(allowedValue(current.get("taskType"), ["", taskType] as const, "")); }, 0);
+    return () => globalThis.clearTimeout(timer);
+  }, [queryString, taskType]);
+
+  useEffect(() => {
+    const requestedPage = positiveInt(searchParams.get("taskPage"), 1);
+    const timer = globalThis.setTimeout(() => onTaskPage(requestedPage, listFilters), 0);
+    return () => globalThis.clearTimeout(timer);
+    // URL-backed filters are intentionally hydrated once when the task section mounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id]);
 
   const projectLocked = ["paused", "completed", "archived"].includes(project.status);
 
@@ -56,11 +107,11 @@ export function TaskIngestion({
     setSubmitting(true);
     setRequestError("");
     try {
-      const created = await apiRequest<Task>(`/admin/projects/${project.id}/tasks`, {
+      await apiRequest<Task>(`/admin/projects/${project.id}/tasks`, {
         method: "POST",
         body: JSON.stringify(taskPayload(draft, taskType)),
       });
-      onTasksChanged([created, ...tasks]);
+      await onTasksRefresh(listFilters);
       setDraft(newTaskDraft(taskType));
       setProgress("Task created successfully.");
       await onReadinessChanged();
@@ -105,7 +156,7 @@ export function TaskIngestion({
         },
       );
       onBatchesChanged([created.batch, ...batches]);
-      onTasksChanged([...created.tasks, ...tasks]);
+      await onTasksRefresh(listFilters);
       setProgress(`${created.tasks.length} of ${created.tasks.length} tasks created successfully.`);
       setBatchName("");
       setBatchDescription("");
@@ -132,6 +183,7 @@ export function TaskIngestion({
         { method: "PUT", body: JSON.stringify(taskPayload(editingDraft, taskType)) },
       );
       onTasksChanged(tasks.map((task) => task.id === updated.id ? updated : task));
+      await onTasksRefresh(listFilters);
       setEditingId("");
       setEditingDraft(null);
       setRequestError("");
@@ -150,6 +202,7 @@ export function TaskIngestion({
         { method: "POST" },
       );
       onTasksChanged(tasks.map((entry) => entry.id === updated.id ? updated : entry));
+      await onTasksRefresh(listFilters);
       await onReadinessChanged();
     } catch (cause) {
       setRequestError(cause instanceof Error ? cause.message : "Unable to cancel task.");
@@ -161,6 +214,7 @@ export function TaskIngestion({
     try {
       await apiRequest(`/admin/projects/${project.id}/tasks/${task.id}`, { method: "DELETE" });
       onTasksChanged(tasks.filter((entry) => entry.id !== task.id));
+      await onTasksRefresh(listFilters);
       await onReadinessChanged();
     } catch (cause) {
       setRequestError(cause instanceof Error ? cause.message : "Unable to remove task.");
@@ -234,7 +288,14 @@ export function TaskIngestion({
       {requestError ? <ErrorState message={requestError} /> : null}
 
       <div>
-        <h2 className="text-xl font-semibold">Created tasks</h2>
+        <div className="flex items-center justify-between gap-3"><h2 className="text-xl font-semibold">Created tasks</h2><button className="rounded bg-slate-700 px-3 py-2 text-sm" disabled={taskLoading} onClick={() => void onTasksRefresh(listFilters)} type="button">Refresh</button></div>
+        <div className="mt-4 grid gap-3 md:grid-cols-5">
+          <input aria-label="Search task external ID" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" onChange={(event) => setListSearch(event.target.value)} placeholder="External ID" value={listSearch} />
+          <select aria-label="Task status filter" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" onChange={(event) => setListStatus(event.target.value)} value={listStatus}><option value="">All statuses</option>{(["pending", "assigned", "in_progress", "awaiting_review", "completed", "cancelled"] satisfies TaskStatus[]).map((status) => <option key={status} value={status}>{status}</option>)}</select>
+          <select aria-label="Task batch filter" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" onChange={(event) => setListBatchId(event.target.value)} value={listBatchId}><option value="">All batches</option>{batches.map((batch) => <option key={batch.id} value={batch.id}>{batch.name}</option>)}</select>
+          <select aria-label="Task type filter" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" onChange={(event) => setListTaskType(event.target.value)} value={listTaskType}><option value="">All task types</option><option value={taskType}>{labelForTaskType(taskType)}</option></select>
+          <button className="rounded bg-slate-700 px-3 py-2" onClick={() => onTaskPage(1, listFilters)} type="button">Apply filters</button>
+        </div>
         <div className="mt-4 space-y-3">
           {tasks.length ? tasks.map((task) => (
             <article className="rounded-xl border border-slate-800 bg-slate-900/40 p-4" key={task.id}>
@@ -266,6 +327,7 @@ export function TaskIngestion({
             </article>
           )) : <EmptyState detail="Create an individual task or an atomic task batch." title="No tasks" />}
         </div>
+        <div className="mt-4"><PaginationControls loading={taskLoading} onPage={(nextPage) => onTaskPage(nextPage, listFilters)} page={taskPage.page} pages={taskPage.pages} total={taskPage.total}/></div>
       </div>
     </section>
   );

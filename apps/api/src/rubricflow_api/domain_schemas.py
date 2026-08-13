@@ -402,6 +402,7 @@ class BatchResponse(BaseModel):
     created_by_id: uuid.UUID
     created_at: datetime
     updated_at: datetime
+    task_count: int = 0
 
 
 class SourceConfiguration(StrictRequest):

@@ -50,6 +50,64 @@ def create_project(client: TestClient, organization_id: str, slug: str = "qualit
     return response.json()
 
 
+def test_pagination_contract_search_bounds_and_tenant_counts(client, create_user) -> None:
+    first = create_user(
+        email="pagination-admin@example.com", username="pagination-admin", role=UserRole.ADMIN
+    )
+    second = create_user(
+        email="pagination-other@example.com", username="pagination-other", role=UserRole.ADMIN
+    )
+    login(client, first.email)
+    organization = create_org(client, "pagination-org")
+    project = create_project(client, organization["id"], "pagination-project")
+    for index in range(5):
+        response = client.post(
+            f"/admin/projects/{project['id']}/batches",
+            json={"name": f"Import {index:02d}"},
+        )
+        assert response.status_code == 201, response.text
+
+    first_page = client.get(
+        f"/admin/projects/{project['id']}/batches", params={"page": 1, "page_size": 2}
+    ).json()
+    middle_page = client.get(
+        f"/admin/projects/{project['id']}/batches", params={"page": 2, "page_size": 2}
+    ).json()
+    last_page = client.get(
+        f"/admin/projects/{project['id']}/batches", params={"page": 3, "page_size": 2}
+    ).json()
+    assert (first_page["total"], first_page["pages"], len(first_page["items"])) == (5, 3, 2)
+    assert len(middle_page["items"]) == 2
+    assert len(last_page["items"]) == 1
+    assert all(item["task_count"] == 0 for item in first_page["items"])
+    assert not (
+        {item["id"] for item in first_page["items"]} & {item["id"] for item in middle_page["items"]}
+    )
+
+    searched = client.get(
+        f"/admin/projects/{project['id']}/batches",
+        params={"page": 1, "page_size": 1, "search": "Import 03"},
+    ).json()
+    assert searched["total"] == 1
+    assert searched["items"][0]["name"] == "Import 03"
+    out_of_range = client.get(
+        f"/admin/projects/{project['id']}/batches", params={"page": 99, "page_size": 2}
+    ).json()
+    assert out_of_range["items"] == []
+    assert out_of_range["total"] == 5
+    assert (
+        client.get(
+            f"/admin/projects/{project['id']}/batches", params={"page_size": 101}
+        ).status_code
+        == 422
+    )
+
+    client.cookies.clear()
+    login(client, second.email)
+    create_org(client, "pagination-other-org")
+    assert client.get(f"/admin/projects/{project['id']}/batches").status_code == 404
+
+
 def publish_minimal_rubric(client: TestClient, project_id: str) -> dict:
     rubric = client.post(
         f"/admin/projects/{project_id}/rubrics",

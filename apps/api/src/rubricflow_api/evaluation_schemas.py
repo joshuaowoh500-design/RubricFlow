@@ -283,10 +283,13 @@ class AdminEvaluationSummary(BaseModel):
     task_external_id: str
     task_id: uuid.UUID
     annotator_id: uuid.UUID
+    annotator_display_name: str
+    annotator_username: str
     status: EvaluationStatus
     completed_at: datetime | None
     batch_id: uuid.UUID | None
     rubric_version: int
+    review_status: str | None
 
 
 class AdminEvaluationDetail(EvaluationRead):

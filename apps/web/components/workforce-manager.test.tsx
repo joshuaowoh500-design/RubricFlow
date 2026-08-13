@@ -8,6 +8,11 @@ vi.mock("../lib/auth", () => ({
   apiRequest: vi.fn(),
   getCurrentUser: vi.fn(),
 }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/admin/workforce",
+  useRouter: () => ({ replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
 
 const organization = {
   id: "7db5357c-f01e-457d-a084-28e06c6b37c3",

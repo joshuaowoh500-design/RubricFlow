@@ -2,35 +2,41 @@
 
 import type { Page, ReviewQueueItem } from "@rubricflow/types";
 import { FormEvent, useEffect, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { apiRequest } from "../lib/auth";
 import { DashboardShell } from "./dashboard-shell";
 import { ErrorState, LoadingState } from "./request-state";
 import { ReviewQueue } from "./review-queue";
+import { allowedValue, positiveInt, replaceListQuery } from "../lib/list-state";
 
 type Queue = "pending" | "returned" | "completed" | "all";
 
 export function ReviewerDashboard() {
+  const router = useRouter(); const pathname = usePathname(); const query = useSearchParams();
   const [result, setResult] = useState<Page<ReviewQueueItem> | null>(null);
-  const [queue, setQueue] = useState<Queue>("pending");
-  const [searchDraft, setSearchDraft] = useState("");
-  const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<"priority" | "submitted_at">("priority");
-  const [page, setPage] = useState(1);
+  const [queue, setQueue] = useState<Queue>(() => allowedValue(query.get("queue"), ["pending","returned","completed","all"] as const, "pending"));
+  const [searchDraft, setSearchDraft] = useState(query.get("search") ?? "");
+  const [search, setSearch] = useState(searchDraft);
+  const [sort, setSort] = useState<"priority" | "submitted_at">(() => allowedValue(query.get("sort"), ["priority","submitted_at"] as const, "priority"));
+  const [page, setPage] = useState(() => positiveInt(query.get("page"), 1));
   const [refreshKey, setRefreshKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const queryString = query.toString();
 
   useEffect(() => {
     let active = true;
     const params = new URLSearchParams({ queue, sort, page: String(page), page_size: "20" });
     if (search) params.set("search", search);
     apiRequest<Page<ReviewQueueItem>>(`/reviewer/reviews?${params}`)
-      .then((loaded) => { if (active) setResult(loaded); })
+      .then((loaded) => { if (!active) return; if (loaded.pages && page > loaded.pages) { setPage(loaded.pages); return; } if (!loaded.pages && page > 1) { setPage(1); return; } setResult(loaded); setError(""); })
       .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : "Unable to load review queue."); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [page, queue, refreshKey, search, sort]);
+  useEffect(() => { router.replace(replaceListQuery(pathname, new URLSearchParams(globalThis.location.search), { page, queue, search, sort })); }, [page, pathname, queue, router, search, sort]);
+  useEffect(() => { const timer = globalThis.setTimeout(() => { const current = new URLSearchParams(queryString); const nextSearch = current.get("search") ?? ""; setPage(positiveInt(current.get("page"), 1)); setQueue(allowedValue(current.get("queue"), ["pending", "returned", "completed", "all"] as const, "pending")); setSort(allowedValue(current.get("sort"), ["priority", "submitted_at"] as const, "priority")); setSearch(nextSearch); setSearchDraft(nextSearch); }, 0); return () => globalThis.clearTimeout(timer); }, [queryString]);
   function applySearch(event: FormEvent) { event.preventDefault(); setLoading(true); setError(""); setPage(1); setSearch(searchDraft.trim()); setRefreshKey((value) => value + 1); }
 
   return (
@@ -40,7 +46,7 @@ export function ReviewerDashboard() {
         <input aria-label="Search reviews" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" onChange={(event) => setSearchDraft(event.target.value)} placeholder="Search task, project, rubric, or annotator" value={searchDraft} />
         <select aria-label="Review queue" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" onChange={(event) => { setLoading(true); setError(""); setPage(1); setQueue(event.target.value as Queue); }} value={queue}><option value="pending">Pending</option><option value="returned">Returned</option><option value="completed">Completed</option><option value="all">All</option></select>
         <select aria-label="Sort reviews" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" onChange={(event) => { setLoading(true); setError(""); setPage(1); setSort(event.target.value as "priority" | "submitted_at"); }} value={sort}><option value="priority">Priority</option><option value="submitted_at">Submission time</option></select>
-        <button className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950">Search</button>
+        <button className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950">Search</button><button className="rounded-lg bg-slate-700 px-4 py-2" disabled={loading} onClick={() => { setLoading(true); setRefreshKey((value) => value + 1); }} type="button">Refresh</button>
       </form>
       {loading ? <LoadingState label="Loading reviewer queue…" /> : null}
       {error ? <ErrorState message={error} /> : null}

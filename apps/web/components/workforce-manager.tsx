@@ -11,9 +11,11 @@ import type {
   WorkforceUser,
 } from "@rubricflow/types";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { apiRequest, getCurrentUser } from "../lib/auth";
 import { EmptyState, ErrorState, LoadingState } from "./request-state";
+import { allowedValue, positiveInt, replaceListQuery } from "../lib/list-state";
 
 const accountRoles: UserRole[] = ["annotator", "reviewer", "admin"];
 
@@ -48,6 +50,7 @@ export function WorkforceManager({
   initialOrganizationId?: string;
   initialProjectId?: string;
 }) {
+  const router = useRouter(); const pathname = usePathname(); const query = useSearchParams();
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organizationId, setOrganizationId] = useState("");
   const [projects, setProjects] = useState<Project[]>([]);
@@ -55,10 +58,10 @@ export function WorkforceManager({
   const [users, setUsers] = useState<WorkforceUser[]>([]);
   const [availableUsers, setAvailableUsers] = useState<WorkforceUser[]>([]);
   const [currentUser, setCurrentUser] = useState<AuthenticatedUser | null>(null);
-  const [search, setSearch] = useState("");
-  const [roleFilter, setRoleFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState(query.get("search") ?? "");
+  const [roleFilter, setRoleFilter] = useState(() => allowedValue(query.get("role"), ["","admin","annotator","reviewer"] as const, ""));
+  const [statusFilter, setStatusFilter] = useState(() => allowedValue(query.get("status"), ["","active","inactive"] as const, ""));
+  const [page, setPage] = useState(() => positiveInt(query.get("page"), 1));
   const [pages, setPages] = useState(0);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -76,6 +79,7 @@ export function WorkforceManager({
   const [newRole, setNewRole] = useState<UserRole>("annotator");
   const [existingUserId, setExistingUserId] = useState("");
   const [existingRole, setExistingRole] = useState<MembershipRole>("annotator");
+  const queryString = query.toString();
 
   const selectedOrganization = organizations.find((item) => item.id === organizationId);
   const actorMembership = currentUser
@@ -102,6 +106,8 @@ export function WorkforceManager({
       if (statusFilter) params.set("status", statusFilter);
       try {
         const result = await apiRequest<Page<WorkforceUser>>(`/admin/users?${params}`);
+        if (result.pages && requestedPage > result.pages) { setPage(result.pages); return; }
+        if (!result.pages && requestedPage > 1) { setPage(1); return; }
         setUsers(result.items);
         setPage(result.page);
         setPages(result.pages);
@@ -164,6 +170,18 @@ export function WorkforceManager({
     }, 0);
     return () => globalThis.clearTimeout(timer);
   }, [organizationId, loadContext, loadDirectory]);
+
+  useEffect(() => {
+    router.replace(replaceListQuery(pathname, new URLSearchParams(globalThis.location.search), {
+      organization_id: organizationId, project_id: projectId, page, search,
+      role: roleFilter, status: statusFilter,
+    }));
+  }, [organizationId, page, pathname, projectId, roleFilter, router, search, statusFilter]);
+
+  useEffect(() => {
+    const timer = globalThis.setTimeout(() => { const current = new URLSearchParams(queryString); setPage(positiveInt(current.get("page"), 1)); setSearch(current.get("search") ?? ""); setRoleFilter(allowedValue(current.get("role"), ["", "admin", "annotator", "reviewer"] as const, "")); setStatusFilter(allowedValue(current.get("status"), ["", "active", "inactive"] as const, "")); }, 0);
+    return () => globalThis.clearTimeout(timer);
+  }, [queryString]);
 
   const usersOutsideOrganization = useMemo(
     () =>
@@ -569,7 +587,7 @@ export function WorkforceManager({
             <select
               aria-label="Filter by role"
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
-              onChange={(event) => setRoleFilter(event.target.value)}
+              onChange={(event) => setRoleFilter(event.target.value as typeof roleFilter)}
               value={roleFilter}
             >
               <option value="">All roles</option>
@@ -582,7 +600,7 @@ export function WorkforceManager({
             <select
               aria-label="Filter by account status"
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
-              onChange={(event) => setStatusFilter(event.target.value)}
+              onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}
               value={statusFilter}
             >
               <option value="">All statuses</option>

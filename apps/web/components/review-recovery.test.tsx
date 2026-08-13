@@ -6,6 +6,11 @@ import { apiRequest } from "../lib/auth";
 import { ReviewRecovery } from "./review-recovery";
 
 vi.mock("../lib/auth", () => ({ apiRequest: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/admin/projects/project-1",
+  useRouter: () => ({ replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
 const mockedApi = vi.mocked(apiRequest);
 
 const project = { id: "project-1", organization_id: "org-1", name: "Recovery Project", slug: "recovery", description: null, project_type: "text_evaluation", status: "active", required_annotations_per_task: 1, review_required: true, completion_policy: "all_assigned", rejected_evaluations_count_as_valid: false, created_by_id: "admin", created_at: "2026-01-01", updated_at: "2026-01-01" } satisfies Project;
@@ -36,6 +41,7 @@ describe("Mandatory Milestone 6 review recovery", () => {
     mockedApi.mockImplementation((url) => String(url).includes("/reviewers") ? Promise.resolve([]) : new Promise((resolve) => { resolveQueue = resolve; }));
     render(<ReviewRecovery project={project} />);
     expect(screen.getByText("Loading…")).toBeInTheDocument();
+    await waitFor(() => expect(resolveQueue).toBeDefined());
     resolveQueue?.(queue([]));
     await waitFor(() => expect(screen.getByText("Nothing needs review recovery")).toBeInTheDocument());
   });

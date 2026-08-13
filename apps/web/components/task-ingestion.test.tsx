@@ -7,6 +7,11 @@ import { newTaskDraft, projectTaskType, validateTaskDraft } from "../lib/task-in
 import { TaskIngestion } from "./task-ingestion";
 
 vi.mock("../lib/auth", () => ({ apiRequest: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/admin/projects/project-1",
+  useRouter: () => ({ replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
 const mockedApi = vi.mocked(apiRequest);
 
 const project = (projectType: ProjectType = "text_evaluation", status: Project["status"] = "draft"): Project => ({
@@ -59,8 +64,10 @@ function task(taskType: TaskType = "text"): Task {
 
 function renderIngestion(overrides: { project?: Project; tasks?: Task[] } = {}) {
   const onTasksChanged = vi.fn();
+  const onTasksRefresh = vi.fn().mockResolvedValue(undefined);
   const onBatchesChanged = vi.fn();
   const onReadinessChanged = vi.fn().mockResolvedValue(undefined);
+  const tasks = overrides.tasks ?? [];
   render(
     <TaskIngestion
       batches={[{
@@ -73,12 +80,16 @@ function renderIngestion(overrides: { project?: Project; tasks?: Task[] } = {}) 
       }]}
       onBatchesChanged={onBatchesChanged}
       onReadinessChanged={onReadinessChanged}
+      onTaskPage={vi.fn()}
+      onTasksRefresh={onTasksRefresh}
       onTasksChanged={onTasksChanged}
       project={overrides.project ?? project()}
-      tasks={overrides.tasks ?? []}
+      taskLoading={false}
+      taskPage={{ items: tasks, page: 1, page_size: 10, total: tasks.length, pages: tasks.length ? 1 : 0 }}
+      tasks={tasks}
     />,
   );
-  return { onTasksChanged, onBatchesChanged, onReadinessChanged };
+  return { onTasksChanged, onTasksRefresh, onBatchesChanged, onReadinessChanged };
 }
 
 function fillTextTask(externalId = "task-001") {
@@ -129,7 +140,7 @@ describe("Milestone 4 task ingestion", () => {
     const request = JSON.parse(String(mockedApi.mock.calls[0][1]?.body));
     expect(request.source_payload.media.items[0].text).toBe("Evaluate this response");
     expect(request.source_payload.source.source_name).toBe("Customer study");
-    expect(callbacks.onTasksChanged).toHaveBeenCalled();
+    expect(callbacks.onTasksRefresh).toHaveBeenCalled();
     expect(screen.getByText("Quality Project · Import A · Text")).toBeInTheDocument();
   });
 

@@ -2,10 +2,12 @@
 
 import type { Page, Project, ReviewAssignment, ReviewRecoveryItem, ReviewRecoveryReason, ReviewRecoveryReviewer } from "@rubricflow/types";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { apiRequest } from "../lib/auth";
 import { EmptyState, ErrorState, LoadingState } from "./request-state";
+import { allowedValue, positiveInt, replaceListQuery } from "../lib/list-state";
 
 const reasonLabels: Record<ReviewRecoveryReason, string> = {
   no_eligible_reviewer: "No eligible Reviewer",
@@ -21,17 +23,20 @@ const reasonLabels: Record<ReviewRecoveryReason, string> = {
 const inputClass = "rounded-lg border border-slate-700 bg-slate-950 px-3 py-2";
 
 export function ReviewRecovery({ project }: { project: Project }) {
+  const router = useRouter(); const pathname = usePathname(); const queryState = useSearchParams();
   const [items, setItems] = useState<ReviewRecoveryItem[]>([]);
   const [reviewers, setReviewers] = useState<ReviewRecoveryReviewer[]>([]);
   const [selected, setSelected] = useState<Record<string, string>>({});
-  const [search, setSearch] = useState("");
-  const [reason, setReason] = useState("");
-  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState(queryState.get("recoverySearch") ?? "");
+  const [reason, setReason] = useState<string>(() => allowedValue(queryState.get("reason"), ["", ...Object.keys(reasonLabels)], ""));
+  const [page, setPage] = useState(() => positiveInt(queryState.get("recoveryPage"), 1));
   const [pages, setPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState("");
+  const queryString = queryState.toString();
+  const appliedQueryString = useRef(queryString);
 
   async function refresh(nextPage = page) {
     setLoading(true);
@@ -43,20 +48,21 @@ export function ReviewRecovery({ project }: { project: Project }) {
         apiRequest<Page<ReviewRecoveryItem>>(`/admin/projects/${project.id}/review-recovery?${query}`),
         apiRequest<ReviewRecoveryReviewer[]>(`/admin/projects/${project.id}/review-recovery/reviewers`),
       ]);
+      if (queue.pages && nextPage > queue.pages) { setPage(queue.pages); return; }
+      if (!queue.pages && nextPage > 1) { setPage(1); return; }
       setItems(queue.items); setPage(queue.page); setPages(Math.max(1, queue.pages)); setReviewers(eligible); setError("");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to load review recovery."); }
     finally { setLoading(false); }
   }
 
   useEffect(() => {
-    Promise.all([
-      apiRequest<Page<ReviewRecoveryItem>>(`/admin/projects/${project.id}/review-recovery?page=1&page_size=10`),
-      apiRequest<ReviewRecoveryReviewer[]>(`/admin/projects/${project.id}/review-recovery/reviewers`),
-    ]).then(([queue, eligible]) => {
-      setItems(queue.items); setPage(queue.page); setPages(Math.max(1, queue.pages)); setReviewers(eligible); setError("");
-    }).catch((cause) => setError(cause instanceof Error ? cause.message : "Unable to load review recovery."))
-      .finally(() => setLoading(false));
-  }, [project.id]);
+    const timer = globalThis.setTimeout(() => void refresh(page), 0);
+    return () => globalThis.clearTimeout(timer);
+    // refresh is intentionally driven by the persisted list state below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, project.id, reason, search]);
+  useEffect(() => { router.replace(replaceListQuery(pathname, new URLSearchParams(globalThis.location.search), { recoveryPage: page, recoverySearch: search, reason })); }, [page, pathname, reason, router, search]);
+  useEffect(() => { if (queryString === appliedQueryString.current) return; appliedQueryString.current = queryString; const timer = globalThis.setTimeout(() => { const current = new URLSearchParams(queryString); setPage(positiveInt(current.get("recoveryPage"), 1)); setSearch(current.get("recoverySearch") ?? ""); setReason(allowedValue(current.get("reason"), ["", ...Object.keys(reasonLabels)], "")); }, 0); return () => globalThis.clearTimeout(timer); }, [queryString]);
 
   async function retryAutomatic(item: ReviewRecoveryItem) {
     if (!globalThis.confirm(`Retry automatic Reviewer assignment for ${item.task_external_id}?`)) return;

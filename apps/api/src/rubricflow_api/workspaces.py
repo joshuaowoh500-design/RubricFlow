@@ -659,26 +659,27 @@ def list_organizations(
     admin: AdminUser,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
+    search: str | None = Query(default=None, max_length=160),
 ) -> dict[str, Any]:
     membership_filter = (
         OrganizationMembership.user_id == admin.id,
         OrganizationMembership.is_active.is_(True),
         OrganizationMembership.membership_role.in_(manager_roles),
     )
+    filters: list[Any] = [*membership_filter, Organization.is_active.is_(True)]
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        filters.append(or_(Organization.name.ilike(pattern), Organization.slug.ilike(pattern)))
     total = (
-        db.scalar(
-            select(func.count(Organization.id))
-            .join(OrganizationMembership)
-            .where(*membership_filter, Organization.is_active.is_(True))
-        )
+        db.scalar(select(func.count(Organization.id)).join(OrganizationMembership).where(*filters))
         or 0
     )
     items = list(
         db.scalars(
             select(Organization)
             .join(OrganizationMembership)
-            .where(*membership_filter, Organization.is_active.is_(True))
-            .order_by(Organization.name)
+            .where(*filters)
+            .order_by(Organization.name, Organization.id)
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
@@ -858,18 +859,42 @@ def list_members(
     admin: AdminUser,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
+    search: str | None = Query(default=None, max_length=160),
+    role: MembershipRole | None = None,
+    membership_status: Annotated[str, Query(pattern="^(active|inactive|all)$")] = "active",
+    account_status: Annotated[str, Query(pattern="^(active|inactive|all)$")] = "all",
 ) -> dict[str, Any]:
     managed_organization(db, organization_id, admin.id)
-    filters = (
-        OrganizationMembership.organization_id == organization_id,
-        OrganizationMembership.is_active.is_(True),
+    filters: list[Any] = [OrganizationMembership.organization_id == organization_id]
+    if membership_status != "all":
+        filters.append(OrganizationMembership.is_active.is_(membership_status == "active"))
+    if role is not None:
+        filters.append(OrganizationMembership.membership_role == role)
+    if account_status != "all":
+        filters.append(User.is_active.is_(account_status == "active"))
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        filters.append(
+            or_(
+                User.display_name.ilike(pattern),
+                User.username.ilike(pattern),
+                User.email.ilike(pattern),
+            )
+        )
+    total = (
+        db.scalar(
+            select(func.count()).select_from(OrganizationMembership).join(User).where(*filters)
+        )
+        or 0
     )
-    total = db.scalar(select(func.count()).select_from(OrganizationMembership).where(*filters)) or 0
     items = list(
         db.scalars(
             select(OrganizationMembership)
+            .join(User)
             .where(*filters)
-            .order_by(OrganizationMembership.created_at)
+            .order_by(
+                User.display_name, OrganizationMembership.created_at, OrganizationMembership.id
+            )
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
@@ -1008,17 +1033,21 @@ def list_projects(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
     project_status: Annotated[ProjectStatus | None, Query(alias="status")] = None,
+    search: str | None = Query(default=None, max_length=160),
 ) -> dict[str, Any]:
     managed_organization(db, organization_id, admin.id)
     filters: list[Any] = [Project.organization_id == organization_id]
     if project_status is not None:
         filters.append(Project.status == project_status)
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        filters.append(or_(Project.name.ilike(pattern), Project.slug.ilike(pattern)))
     total = db.scalar(select(func.count()).select_from(Project).where(*filters)) or 0
     items = list(
         db.scalars(
             select(Project)
             .where(*filters)
-            .order_by(Project.created_at.desc())
+            .order_by(Project.created_at.desc(), Project.id)
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
@@ -1123,18 +1152,43 @@ def list_project_members(
     admin: AdminUser,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
+    search: str | None = Query(default=None, max_length=160),
+    role: ProjectMembershipRole | None = None,
+    membership_status: Annotated[str, Query(pattern="^(active|inactive|all)$")] = "active",
+    account_status: Annotated[str, Query(pattern="^(active|inactive|all)$")] = "all",
 ) -> dict[str, Any]:
     managed_project(db, project_id, admin.id)
-    filters = (
-        ProjectMembership.project_id == project_id,
-        ProjectMembership.is_active.is_(True),
+    filters: list[Any] = [ProjectMembership.project_id == project_id]
+    if membership_status != "all":
+        filters.append(ProjectMembership.is_active.is_(membership_status == "active"))
+    if role is not None:
+        filters.append(ProjectMembership.project_role == role)
+    if account_status != "all":
+        filters.append(User.is_active.is_(account_status == "active"))
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        filters.append(
+            or_(
+                User.display_name.ilike(pattern),
+                User.username.ilike(pattern),
+                User.email.ilike(pattern),
+            )
+        )
+    total = (
+        db.scalar(
+            select(func.count())
+            .select_from(ProjectMembership)
+            .join(User, User.id == ProjectMembership.user_id)
+            .where(*filters)
+        )
+        or 0
     )
-    total = db.scalar(select(func.count()).select_from(ProjectMembership).where(*filters)) or 0
     memberships = list(
         db.scalars(
             select(ProjectMembership)
+            .join(User, User.id == ProjectMembership.user_id)
             .where(*filters)
-            .order_by(ProjectMembership.created_at)
+            .order_by(User.display_name, ProjectMembership.created_at, ProjectMembership.id)
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
@@ -1746,16 +1800,34 @@ def create_batch(
     return batch
 
 
-@router.get("/projects/{project_id}/batches", response_model=list[BatchResponse])
-def list_batches(project_id: uuid.UUID, db: DbSession, admin: AdminUser) -> list[TaskBatch]:
+@router.get("/projects/{project_id}/batches", response_model=Page[BatchResponse])
+def list_batches(
+    project_id: uuid.UUID,
+    db: DbSession,
+    admin: AdminUser,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    search: str | None = Query(default=None, max_length=160),
+) -> dict[str, Any]:
     managed_project(db, project_id, admin.id)
-    return list(
-        db.scalars(
-            select(TaskBatch)
-            .where(TaskBatch.project_id == project_id)
-            .order_by(TaskBatch.created_at.desc())
-        )
-    )
+    filters: list[Any] = [TaskBatch.project_id == project_id]
+    if search and search.strip():
+        filters.append(TaskBatch.name.ilike(f"%{search.strip()}%"))
+    total = db.scalar(select(func.count()).select_from(TaskBatch).where(*filters)) or 0
+    rows = db.execute(
+        select(TaskBatch, func.count(Task.id).label("task_count"))
+        .outerjoin(Task, Task.batch_id == TaskBatch.id)
+        .where(*filters)
+        .group_by(TaskBatch.id)
+        .order_by(TaskBatch.created_at.desc(), TaskBatch.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    items = [
+        BatchResponse.model_validate(batch).model_copy(update={"task_count": task_count})
+        for batch, task_count in rows
+    ]
+    return page_result(items, page, page_size, total)
 
 
 @router.post(
@@ -1996,6 +2068,7 @@ def list_tasks(
     annotator_id: uuid.UUID | None = None,
     priority: int | None = Query(default=None, ge=0),
     external_id: str | None = None,
+    task_type: TaskType | None = None,
 ) -> dict[str, Any]:
     managed_project(db, project_id, admin.id)
     filters: list[Any] = [Task.project_id == project_id]
@@ -2007,6 +2080,8 @@ def list_tasks(
         filters.append(Task.priority == priority)
     if external_id is not None:
         filters.append(Task.external_id.ilike(f"%{external_id}%"))
+    if task_type is not None:
+        filters.append(Task.task_type == task_type)
     statement = select(Task)
     count_statement = select(func.count(func.distinct(Task.id))).select_from(Task)
     if annotator_id is not None:
@@ -2022,7 +2097,7 @@ def list_tasks(
     items = list(
         db.scalars(
             statement.where(*filters)
-            .order_by(Task.priority.desc(), Task.created_at)
+            .order_by(Task.priority.desc(), Task.created_at, Task.id)
             .offset((page - 1) * page_size)
             .limit(page_size)
         ).unique()
@@ -2213,7 +2288,7 @@ def list_assignments(
             .join(Task)
             .join(User, User.id == TaskAssignment.annotator_id)
             .where(*filters)
-            .order_by(TaskAssignment.assigned_at.desc())
+            .order_by(TaskAssignment.assigned_at.desc(), TaskAssignment.id)
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
