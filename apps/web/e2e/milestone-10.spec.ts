@@ -50,7 +50,7 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await page.goto(`/admin/projects/${seed.ingestionProjectId}?section=tasks`);
     await page.getByRole("button", { name: "Create task" }).click();
     await expect(page.getByRole("alert").first()).toBeVisible();
-    await page.getByLabel("External ID").fill("browser-ingested-task");
+    await page.getByLabel("External ID", { exact: true }).fill("browser-ingested-task");
     await page.getByLabel("Media 1 type").selectOption("image");
     await page.getByLabel("Media 1 HTTPS URL").fill("http://insecure.example.test/image.png");
     await page.getByRole("button", { name: "Create task" }).click();
