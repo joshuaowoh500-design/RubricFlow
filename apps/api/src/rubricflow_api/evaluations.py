@@ -412,7 +412,12 @@ def list_project_evaluations(
         or 0
     )
     rows = db.execute(
-        select(EvaluationSession, Task, User)
+        select(
+            EvaluationSession,
+            Task,
+            User,
+            latest_review_status.label("review_status"),
+        )
         .join(Task, Task.id == EvaluationSession.task_id)
         .join(User, User.id == EvaluationSession.annotator_id)
         .where(*filters)
@@ -440,14 +445,9 @@ def list_project_evaluations(
                 completed_at=evaluation.submitted_at or evaluation.rejected_at,
                 batch_id=task.batch_id,
                 rubric_version=evaluation.rubric_version,
-                review_status=db.scalar(
-                    select(ReviewAssignment.status)
-                    .where(ReviewAssignment.evaluation_id == evaluation.id)
-                    .order_by(ReviewAssignment.assigned_at.desc(), ReviewAssignment.id.desc())
-                    .limit(1)
-                ),
+                review_status=review_status,
             )
-            for evaluation, task, annotator in rows
+            for evaluation, task, annotator, review_status in rows
         ],
         "page": page,
         "page_size": page_size,
