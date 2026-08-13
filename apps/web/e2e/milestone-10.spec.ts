@@ -28,7 +28,7 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
 
   test("admin can navigate the operational workspace and observe deterministic pagination", async ({ page }) => {
     await login(page, accounts.owner);
-    await expect(page.getByRole("navigation")).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Primary navigation" })).toBeVisible();
     for (const name of ["Home", "Organizations", "Workforce", "Account"]) {
       await expect(page.getByRole("link", { name })).toBeVisible();
     }
@@ -48,12 +48,12 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await login(page, accounts.owner);
     await page.goto(`/admin/projects/${seed.ingestionProjectId}?section=tasks`);
     await page.getByRole("button", { name: "Create task" }).click();
-    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page.getByRole("alert").first()).toBeVisible();
     await page.getByLabel("External ID").fill("browser-ingested-task");
     await page.getByLabel("Media 1 type").selectOption("image");
     await page.getByLabel("Media 1 HTTPS URL").fill("http://insecure.example.test/image.png");
     await page.getByRole("button", { name: "Create task" }).click();
-    await expect(page.getByRole("alert")).toContainText("HTTPS");
+    await expect(page.getByRole("alert").first()).toContainText("HTTPS");
     await page.getByLabel("Media 1 HTTPS URL").fill("https://media.example.test/image.png");
     await page.getByRole("button", { name: "Create task" }).click();
     await expect(page.getByText("browser-ingested-task")).toBeVisible();
@@ -135,7 +135,7 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
   test("narrow viewport retains landmarks, keyboard access, and primary navigation", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await login(page, accounts.owner);
-    await expect(page.getByRole("navigation")).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Primary navigation" })).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(page.locator(":focus")).toBeVisible();
     await page.getByRole("link", { name: "Organizations" }).click();
