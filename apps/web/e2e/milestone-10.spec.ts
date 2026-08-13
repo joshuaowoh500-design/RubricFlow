@@ -172,7 +172,7 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await page.goto(`/admin/projects/${seed.projectId}?section=review-recovery`);
     const recoveryItem = page.getByRole("article").filter({ hasText: "e2e-recovery-task" });
     await expect(recoveryItem).toBeVisible();
-    await expect(recoveryItem).toContainText(/Inactive reviewer|ineligible/i);
+    await expect(recoveryItem).toContainText("Review assignment cancelled");
     await recoveryItem.getByLabel("Reviewer for e2e-recovery-task").selectOption(seed.recoveryReviewerId);
     page.once("dialog", (dialog) => dialog.accept());
     await recoveryItem.getByRole("button", { name: /Reviewer/ }).click();
