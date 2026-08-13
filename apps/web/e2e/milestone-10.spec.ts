@@ -52,12 +52,11 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await expect(page.getByRole("alert").first()).toBeVisible();
     await page.getByLabel("External ID", { exact: true }).fill("browser-ingested-task");
     await page.getByLabel("Media 1 type").selectOption("image");
-    await page.getByRole("button", { name: "Add media item" }).click();
     await page.getByLabel("Media 2 type").selectOption("text");
     await page.getByLabel("Media 2 text").fill("Representative text response.");
     await page.getByLabel("Media 1 HTTPS URL").fill("http://insecure.example.test/image.png");
     await page.getByRole("button", { name: "Create task" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "HTTPS" })).toBeVisible();
+    await expect(page.getByLabel("Media 1 HTTPS URL").locator("..").getByRole("alert")).toContainText("HTTPS");
     await page.getByLabel("Media 1 HTTPS URL").fill("https://media.example.test/image.png");
     await page.getByRole("button", { name: "Create task" }).click();
     await expect(page.getByText("browser-ingested-task")).toBeVisible();
