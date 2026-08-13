@@ -1,17 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { accounts, seedAcceptanceJourney, type Seed } from "./support/api";
+import { accounts, prepareReviewRecovery, seedAcceptanceJourney, type Seed } from "./support/api";
 
 async function login(page: Page, account: { email: string; password: string }) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(account.email);
   await page.getByLabel("Password").fill(account.password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  const dashboard = account.email.includes("owner")
-    ? /\/admin(?:\?|$)/
+  const dashboard = account.email.includes("annotator")
+    ? /\/annotator(?:\?|$)/
     : account.email.includes("reviewer")
       ? /\/reviewer(?:\?|$)/
-      : /\/annotator(?:\?|$)/;
+      : /\/admin(?:\?|$)/;
   await expect(page).toHaveURL(dashboard);
 }
 
@@ -40,9 +40,23 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     }
     await page.getByRole("link", { name: "Tasks" }).click();
     await expect(page.getByText("e2e-task-01")).toBeVisible();
-    await expect(page.getByText(/12 total/)).toBeVisible();
+    await expect(page.getByText(/14 total/)).toBeVisible();
     await page.getByRole("button", { name: "Refresh" }).click();
     await expect(page.getByText("e2e-task-01")).toBeVisible();
+  });
+
+  test("organization admin stays within authorized organization and project context", async ({ page }) => {
+    await login(page, accounts.organizationAdmin);
+    await page.getByRole("link", { name: "Organizations", exact: true }).click();
+    await expect(page.getByText("E2E Acceptance Organization")).toBeVisible();
+    await expect(page.getByText("E2E Isolated Organization")).toHaveCount(0);
+    await page.goto(`/admin/organizations/${seed.organizationId}/projects`);
+    await expect(page.getByRole("link", { name: "E2E Quality Project" })).toBeVisible();
+    await page.getByRole("link", { name: "E2E Quality Project" }).click();
+    await expect(page.getByRole("heading", { name: "E2E Quality Project" })).toBeVisible();
+    await page.goto(`/admin/organizations/${seed.isolatedOrganizationId}/projects`);
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page.getByText("E2E Isolated Organization")).toHaveCount(0);
   });
 
   test("admin ingestion enforces structured-media validation and published rubric lifecycle boundaries", async ({ page }) => {
@@ -64,6 +78,37 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await expect(page.getByText("E2E Quality Rubric")).toBeVisible();
     await expect(page.getByText("Published", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Create new version" })).toBeVisible();
+  });
+
+  test("admin creates, filters, reassigns, bulk-creates, and cancels assignments", async ({ page }) => {
+    await login(page, accounts.owner);
+    await page.goto(`/admin/projects/${seed.projectId}?section=assignments`);
+    await expect(page.getByRole("heading", { name: "Assignment administration" })).toBeVisible();
+    await page.getByLabel("Task", { exact: true }).selectOption(seed.unassignedTaskIds[0]);
+    await page.getByLabel("Annotator", { exact: true }).selectOption(seed.secondAnnotatorId);
+    await page.getByRole("button", { name: "Create assignment", exact: true }).click();
+    await expect(page.getByText("Assignment created successfully.")).toBeVisible();
+    await page.getByLabel("Search assignments").fill("e2e-admin-task-01");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    const assignment = page.getByRole("article").filter({ hasText: "e2e-admin-task-01" });
+    await expect(assignment).toContainText("E2E Annotator Two");
+    await assignment.getByLabel("Reassign e2e-admin-task-01").selectOption(seed.annotatorId);
+    page.once("dialog", (dialog) => dialog.accept());
+    await assignment.getByRole("button", { name: "Reassign" }).click();
+    await expect(page.getByText("Assignment reassigned; the prior assignment remains in history as cancelled.")).toBeVisible();
+
+    await page.getByLabel("Search assignments").fill("");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await page.getByRole("checkbox", { name: "e2e-admin-task-02" }).check();
+    await page.getByRole("checkbox", { name: /E2E Annotator Two/ }).check();
+    await page.getByRole("button", { name: "Create bulk assignments" }).click();
+    await expect(page.getByText(/1 assignments created successfully/)).toBeVisible();
+    await page.getByLabel("Search assignments").fill("e2e-admin-task-02");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    const bulkAssignment = page.getByRole("article").filter({ hasText: "e2e-admin-task-02" });
+    page.once("dialog", (dialog) => dialog.accept());
+    await bulkAssignment.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByText("Assignment cancelled; historical work was preserved.")).toBeVisible();
   });
 
   test("annotator queue paginates, refreshes, validates required fields, and submits", async ({ page }) => {
@@ -115,13 +160,41 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await expect(page.getByText("Review decision recorded.")).toBeVisible();
   });
 
+  test("admin recovers an unavailable review and the replacement reviewer receives it", async ({ page, playwright }) => {
+    const context = await playwright.request.newContext({
+      baseURL: process.env.E2E_API_URL ?? "http://localhost:8000",
+    });
+    await prepareReviewRecovery(context, seed);
+    await context.dispose();
+
+    await login(page, accounts.owner);
+    await page.goto(`/admin/projects/${seed.projectId}?section=review-recovery`);
+    const recoveryItem = page.getByRole("article").filter({ hasText: "e2e-recovery-task" });
+    await expect(recoveryItem).toBeVisible();
+    await expect(recoveryItem).toContainText(/Inactive reviewer|ineligible/i);
+    await recoveryItem.getByLabel("Reviewer for e2e-recovery-task").selectOption(seed.recoveryReviewerId);
+    page.once("dialog", (dialog) => dialog.accept());
+    await recoveryItem.getByRole("button", { name: /Reviewer/ }).click();
+    await expect(page.getByText(/Review reassigned|Reviewer assigned/)).toBeVisible();
+    await expect(recoveryItem).toHaveCount(0);
+
+    await login(page, accounts.recoveryReviewer);
+    await expect(page.getByRole("link", { name: "e2e-recovery-task" })).toBeVisible();
+  });
+
   test("role and tenant boundaries fail closed without disclosing admin data", async ({ page }) => {
+    await login(page, accounts.secondAnnotator);
+    await expect(page.getByRole("link", { name: "e2e-task-01" })).toHaveCount(0);
     await login(page, accounts.annotator);
     await page.goto(`/admin/projects/${seed.projectId}`);
     await expect(page).toHaveURL(/\/annotator/);
     await expect(page.getByText("E2E Quality Project")).toHaveCount(0);
     await page.goto("/reviewer");
     await expect(page).toHaveURL(/\/annotator/);
+    await login(page, accounts.recoveryReviewer);
+    await page.goto(`/admin/projects/${seed.projectId}`);
+    await expect(page).toHaveURL(/\/reviewer/);
+    await expect(page.getByText("E2E Quality Project")).toHaveCount(0);
   });
 
   test("idle warning can continue a session and renewed inactivity expires it", async ({ page }) => {
@@ -138,6 +211,10 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     expect((await logoutResponse).ok()).toBe(true);
     await page.goto("/annotator");
     await expect(page).toHaveURL(/\/login/);
+    await login(page, accounts.owner);
+    await page.clock.fastForward("10:00");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page).toHaveURL(/\/admin/);
   });
 
   test("narrow viewport retains landmarks, keyboard access, and primary navigation", async ({ page }) => {
