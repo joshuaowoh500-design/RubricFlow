@@ -4,6 +4,7 @@ import type { Project, ProjectType } from "@rubricflow/types";
 import { FormEvent, useState } from "react";
 
 import { apiRequest } from "../lib/auth";
+import { displayLabel } from "../lib/display";
 
 const projectTypes: ProjectType[] = [
   "text_evaluation",
@@ -84,7 +85,7 @@ export function ProjectForm({
         >
           {projectTypes.map((type) => (
             <option key={type} value={type}>
-              {type.replaceAll("_", " ")}
+              {displayLabel(type)}
             </option>
           ))}
         </select>

@@ -4,6 +4,7 @@ import type { CriterionType, RubricCriterion } from "@rubricflow/types";
 import { FormEvent, useEffect, useState } from "react";
 
 import { apiRequest } from "../lib/auth";
+import { displayLabel } from "../lib/display";
 import {
   criterionEditorValue,
   criterionPayload,
@@ -594,7 +595,7 @@ export function CriterionManager({
                       {criterion.name}
                     </p>
                     <p className="mt-1 text-sm text-slate-400">
-                      {criterion.criterion_type.replaceAll("_", " ")} ·{" "}
+                      {displayLabel(criterion.criterion_type)} ·{" "}
                       {criterion.is_required ? "Required" : "Optional"}
                     </p>
                     {criterion.description ? (

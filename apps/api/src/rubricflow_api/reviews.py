@@ -30,9 +30,11 @@ from rubricflow_api.review_models import (
 from rubricflow_api.review_schemas import (
     ManualReviewAssignment,
     ReviewAssignmentRead,
+    ReviewCommentRead,
     ReviewCommentsWrite,
     ReviewDecisionWrite,
     ReviewDetail,
+    ReviewHistoryRead,
     ReviewQueueItem,
     ReviewReassignment,
     ReviewRecoveryItem,
@@ -81,11 +83,60 @@ def review_detail(db: DbSession, review: ReviewAssignment) -> ReviewDetail:
             .order_by(ReviewHistory.created_at, ReviewHistory.id)
         )
     )
+    identity_ids = {
+        review.annotator_id,
+        review.reviewer_id,
+        *(comment.author_id for comment in comments),
+        *(entry.reviewer_id for entry in history),
+    }
+    identities = {
+        user.id: user for user in db.scalars(select(User).where(User.id.in_(identity_ids)))
+    }
+    annotator = identities.get(review.annotator_id)
+    reviewer = identities.get(review.reviewer_id)
+    project = db.get(Project, review.project_id)
+    task = db.get(Task, review.task_id)
     return ReviewDetail(
         **assignment_read(review).model_dump(),
+        project_name=project.name if project else "Unnamed project",
+        task_external_id=task.external_id if task else "Task unavailable",
+        annotator_display_name=annotator.display_name if annotator else "Former Annotator",
+        annotator_username=annotator.username if annotator else "unavailable",
+        reviewer_display_name=reviewer.display_name if reviewer else "Former Reviewer",
+        reviewer_username=reviewer.username if reviewer else "unavailable",
         evaluation=review.evaluation_snapshot,
-        comments=comments,
-        history=history,
+        comments=[
+            ReviewCommentRead(
+                id=comment.id,
+                author_id=comment.author_id,
+                author_display_name=(
+                    identities[comment.author_id].display_name
+                    if comment.author_id in identities
+                    else "Former user"
+                ),
+                criterion_id=comment.criterion_id,
+                comment=comment.comment,
+                created_at=comment.created_at,
+            )
+            for comment in comments
+        ],
+        history=[
+            ReviewHistoryRead(
+                id=entry.id,
+                reviewer_id=entry.reviewer_id,
+                reviewer_display_name=(
+                    identities[entry.reviewer_id].display_name
+                    if entry.reviewer_id in identities
+                    else "Former Reviewer"
+                ),
+                action=entry.action,
+                previous_status=entry.previous_status,
+                new_status=entry.new_status,
+                comments_snapshot=entry.comments_snapshot,
+                created_at=entry.created_at,
+            )
+            for entry in history
+        ],
     )
 
 
@@ -253,6 +304,7 @@ def list_reviews(
                 rubric_name=rubric.name,
                 rubric_version=evaluation.rubric_version,
                 task_external_id=task.external_id,
+                annotator_display_name=annotator.display_name,
                 annotator_username=annotator.username,
             )
             for review, evaluation, task, project, rubric, annotator in rows

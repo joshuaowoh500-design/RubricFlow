@@ -3,6 +3,8 @@
 import type { Rubric } from "@rubricflow/types";
 import { useState } from "react";
 
+import { displayLabel } from "../lib/display";
+
 type Props = {
   rubric: Rubric;
   onPublish: () => Promise<void>;
@@ -45,7 +47,7 @@ export function RubricLifecycleControls({
           {rubric.name} · v{rubric.version}
         </h3>
         <span className="rounded-full bg-slate-800 px-2.5 py-1 text-xs uppercase text-slate-200">
-          {rubric.status}
+          {displayLabel(rubric.status)}
         </span>
         <span className="text-xs text-slate-400">
           Editing allowed: {editable ? "Yes" : "No"}

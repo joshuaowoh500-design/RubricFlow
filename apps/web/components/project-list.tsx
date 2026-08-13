@@ -1,6 +1,8 @@
 import type { Project } from "@rubricflow/types";
 import Link from "next/link";
 
+import { displayLabel } from "../lib/display";
+
 import { EmptyState } from "./request-state";
 
 export function ProjectList({ projects }: { projects: Project[] }) {
@@ -18,10 +20,10 @@ export function ProjectList({ projects }: { projects: Project[] }) {
           <div className="flex items-center justify-between gap-4">
             <div>
               <h3 className="font-semibold">{project.name}</h3>
-              <p className="mt-1 text-sm text-slate-400">{project.project_type.replaceAll("_", " ")}</p>
+              <p className="mt-1 text-sm text-slate-400">{displayLabel(project.project_type)}</p>
             </div>
             <span className="rounded-full bg-slate-800 px-3 py-1 text-xs uppercase tracking-wide text-slate-300">
-              {project.status}
+              {displayLabel(project.status)}
             </span>
           </div>
         </Link>

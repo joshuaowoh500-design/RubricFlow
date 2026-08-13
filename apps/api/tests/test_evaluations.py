@@ -937,11 +937,20 @@ def test_admin_read_only_evaluation_list_and_detail(
     )
     assert listed.status_code == 200, listed.text
     assert listed.json()["total"] == 1
-    assert listed.json()["items"][0]["task_external_id"] == "evaluation-001"
+    listed_item = listed.json()["items"][0]
+    assert listed_item["task_external_id"] == "evaluation-001"
+    assert listed_item["task_type"] == "multimodal"
+    assert listed_item["batch_id"] is None
+    assert listed_item["batch_name"] is None
+    assert listed_item["annotator_display_name"] == workspace["annotator"].display_name
     detail = client.get(f"/admin/evaluations/{evaluation['id']}")
     assert detail.status_code == 200, detail.text
     assert detail.json()["status"] == "submitted"
     assert len(detail.json()["responses"]) == 5
+    assert detail.json()["project_name"] == "Universal Evaluation"
+    assert detail.json()["annotator_display_name"] == workspace["annotator"].display_name
+    assert detail.json()["annotator_username"] == workspace["annotator"].username
+    assert all(event["actor_display_name"] for event in detail.json()["audit_events"])
     assert any(
         event["event_type"] == "evaluation_submitted" for event in detail.json()["audit_events"]
     )

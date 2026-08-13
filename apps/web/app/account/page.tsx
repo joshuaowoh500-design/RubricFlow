@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { DashboardShell } from "../../components/dashboard-shell";
 import { ErrorState, LoadingState } from "../../components/request-state";
 import { getCurrentUser } from "../../lib/auth";
+import { roleLabel } from "../../lib/display";
 
 export default function AccountPage() {
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
@@ -29,7 +30,7 @@ export default function AccountPage() {
           <div><dt className="text-slate-400">Display name</dt><dd className="mt-1 font-medium">{user.display_name}</dd></div>
           <div><dt className="text-slate-400">Username</dt><dd className="mt-1 font-medium">@{user.username}</dd></div>
           <div><dt className="text-slate-400">Email</dt><dd className="mt-1 font-medium">{user.email}</dd></div>
-          <div><dt className="text-slate-400">Role</dt><dd className="mt-1 font-medium capitalize">{user.role}</dd></div>
+          <div><dt className="text-slate-400">Role</dt><dd className="mt-1 font-medium">{roleLabel(user.role)}</dd></div>
         </dl>
       </section>
     </DashboardShell>

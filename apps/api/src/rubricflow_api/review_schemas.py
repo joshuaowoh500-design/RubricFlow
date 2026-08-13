@@ -67,6 +67,7 @@ class ReviewCommentRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
     author_id: uuid.UUID
+    author_display_name: str
     criterion_id: uuid.UUID | None
     comment: str
     created_at: datetime
@@ -76,6 +77,7 @@ class ReviewHistoryRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
     reviewer_id: uuid.UUID
+    reviewer_display_name: str
     action: str
     previous_status: str | None
     new_status: str
@@ -109,10 +111,17 @@ class ReviewQueueItem(ReviewAssignmentRead):
     rubric_name: str
     rubric_version: int
     task_external_id: str
+    annotator_display_name: str
     annotator_username: str
 
 
 class ReviewDetail(ReviewAssignmentRead):
+    project_name: str
+    task_external_id: str
+    annotator_display_name: str
+    annotator_username: str
+    reviewer_display_name: str
+    reviewer_username: str
     evaluation: EvaluationRead
     comments: list[ReviewCommentRead]
     history: list[ReviewHistoryRead]

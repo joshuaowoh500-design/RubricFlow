@@ -288,11 +288,17 @@ class AdminEvaluationSummary(BaseModel):
     status: EvaluationStatus
     completed_at: datetime | None
     batch_id: uuid.UUID | None
+    batch_name: str | None
+    task_type: str
     rubric_version: int
     review_status: str | None
 
 
 class AdminEvaluationDetail(EvaluationRead):
+    project_name: str
+    batch_name: str | None
+    annotator_display_name: str
+    annotator_username: str
     audit_events: list[dict[str, Any]]
 
 

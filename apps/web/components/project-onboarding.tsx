@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { apiRequest } from "../lib/auth";
+import { displayLabel } from "../lib/display";
 import { ErrorState } from "./request-state";
 
 const actionLabels: Record<ProjectReadinessAction, string> = {
@@ -63,7 +64,7 @@ export function ProjectOnboarding({
       ? readiness.ready_to_activate
         ? "Ready"
         : "Setup required"
-      : project.status.replaceAll("_", " ");
+      : displayLabel(project.status);
   const setupStatusClass = isActive
     ? "bg-emerald-950 text-emerald-300"
     : project.status === "draft" && readiness.ready_to_activate
@@ -169,7 +170,7 @@ export function ProjectOnboarding({
               onClick={() => void changeStatus(status)}
               type="button"
             >
-              Mark {status}
+              Mark {displayLabel(status)}
             </button>
           ))}
         {!isActive && !readiness.ready_to_activate ? (

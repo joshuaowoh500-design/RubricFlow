@@ -2,6 +2,7 @@ import type { ReviewQueueItem } from "@rubricflow/types";
 import Link from "next/link";
 
 import { EmptyState } from "./request-state";
+import { displayLabel, formatDateTime, userIdentity } from "../lib/display";
 
 export function ReviewQueue({ reviews }: { reviews: ReviewQueueItem[] }) {
   if (!reviews.length) {
@@ -25,9 +26,9 @@ export function ReviewQueue({ reviews }: { reviews: ReviewQueueItem[] }) {
               <td className="p-3"><Link className="text-sky-400 hover:underline" href={`/reviewer/reviews/${review.id}`}>{review.task_external_id}</Link></td>
               <td className="p-3">{review.project_name}</td>
               <td className="p-3">{review.rubric_name} · v{review.rubric_version}</td>
-              <td className="p-3">{review.annotator_username}</td>
-              <td className="p-3">{review.submission_time ? new Date(review.submission_time).toLocaleString() : "—"}</td>
-              <td className="p-3 capitalize">{review.decision || review.status.replaceAll("_", " ")}</td>
+              <td className="p-3">{userIdentity({ display_name: review.annotator_display_name, username: review.annotator_username }, { includeUsername: true })}</td>
+              <td className="p-3">{formatDateTime(review.submission_time)}</td>
+              <td className="p-3">{displayLabel(review.decision || review.status)}</td>
             </tr>
           ))}
         </tbody>

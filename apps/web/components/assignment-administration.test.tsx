@@ -85,6 +85,6 @@ describe("Mandatory Milestone 5 assignment administration", () => {
     expect(mockedApi.mock.calls.some(([url]) => String(url).includes("/cancel"))).toBe(false);
     mockedApi.mockResolvedValueOnce({ ...assignment, history: [{ event_type: "task_assigned", created_at: "2026-01-01", actor_id: "admin", details: {} }] });
     fireEvent.click(screen.getByRole("button", { name: task.external_id }));
-    await waitFor(() => expect(screen.getByLabelText("Assignment detail")).toHaveTextContent("task_assigned"));
+    await waitFor(() => expect(screen.getByLabelText("Assignment detail")).toHaveTextContent("Task assigned"));
   });
 });

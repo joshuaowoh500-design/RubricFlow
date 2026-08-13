@@ -197,6 +197,8 @@ def test_automatic_assignment_queue_and_role_separation(client, db, create_user)
     assert item["annotator_id"] != item["reviewer_id"]
     assert item["priority"] == 7
     assert item["rubric_name"] == "Review rubric"
+    assert item["annotator_display_name"] == workspace["annotator"].display_name
+    assert item["annotator_username"] == workspace["annotator"].username
 
     client.cookies.clear()
     login(client, workspace["annotator"].email)
@@ -521,6 +523,12 @@ def test_approval_locks_comments_and_completes_task(client, db, create_user) -> 
     assert approved.status_code == 200, approved.text
     assert approved.json()["decision"] == "approved"
     assert len(approved.json()["comments"]) == 2
+    assert approved.json()["project_name"] == "Review Project"
+    assert approved.json()["task_external_id"] == "review-task"
+    assert approved.json()["annotator_display_name"] == workspace["annotator"].display_name
+    assert approved.json()["reviewer_display_name"] == workspace["reviewers"][0].display_name
+    assert all(comment["author_display_name"] for comment in approved.json()["comments"])
+    assert all(entry["reviewer_display_name"] for entry in approved.json()["history"])
     assert db.get(Task, uuid.UUID(submitted["task"]["id"])).status is TaskStatus.COMPLETED
     assignment = db.get(TaskAssignment, uuid.UUID(submitted["assignment"]["id"]))
     assert assignment.status is AssignmentStatus.APPROVED

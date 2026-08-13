@@ -453,15 +453,22 @@ export type AdminEvaluationSummary = {
   status: EvaluationStatus;
   completed_at: string | null;
   batch_id: string | null;
+  batch_name: string | null;
+  task_type: TaskType;
   rubric_version: number;
   review_status: ReviewAssignmentStatus | null;
 };
 
 export type AdminEvaluationDetail = Evaluation & {
+  project_name: string;
+  batch_name: string | null;
+  annotator_display_name: string;
+  annotator_username: string;
   audit_events: Array<{
     event_type: string;
     created_at: string;
     user_id: string | null;
+    actor_display_name: string;
   }>;
 };
 
@@ -493,12 +500,14 @@ export type ReviewQueueItem = ReviewAssignment & {
   rubric_name: string;
   rubric_version: number;
   task_external_id: string;
+  annotator_display_name: string;
   annotator_username: string;
 };
 
 export type ReviewComment = {
   id: string;
   author_id: string;
+  author_display_name: string;
   criterion_id: string | null;
   comment: string;
   created_at: string;
@@ -507,6 +516,7 @@ export type ReviewComment = {
 export type ReviewHistoryEntry = {
   id: string;
   reviewer_id: string;
+  reviewer_display_name: string;
   action: string;
   previous_status: string | null;
   new_status: string;
@@ -515,6 +525,12 @@ export type ReviewHistoryEntry = {
 };
 
 export type ReviewDetail = ReviewAssignment & {
+  project_name: string;
+  task_external_id: string;
+  annotator_display_name: string;
+  annotator_username: string;
+  reviewer_display_name: string;
+  reviewer_username: string;
   evaluation: Evaluation;
   comments: ReviewComment[];
   history: ReviewHistoryEntry[];

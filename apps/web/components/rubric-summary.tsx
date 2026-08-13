@@ -1,5 +1,7 @@
 import type { Rubric, RubricCriterion } from "@rubricflow/types";
 
+import { displayLabel } from "../lib/display";
+
 export function RubricSummary({
   rubric,
   criteria,
@@ -73,7 +75,7 @@ export function RubricSummary({
                 {criterion.name}
               </p>
               <p className="mt-1 text-sm text-slate-400">
-                {criterion.criterion_type.replaceAll("_", " ")} ·{" "}
+                {displayLabel(criterion.criterion_type)} ·{" "}
                 {criterion.is_required ? "Required" : "Optional"}
               </p>
               {criterion.description ? (

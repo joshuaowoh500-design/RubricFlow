@@ -15,8 +15,10 @@ from rubricflow_api.domain_models import (
     AssignmentStatus,
     MembershipRole,
     OrganizationMembership,
+    Project,
     Task,
     TaskAssignment,
+    TaskBatch,
 )
 from rubricflow_api.domain_schemas import Page
 from rubricflow_api.evaluation_models import (
@@ -416,10 +418,12 @@ def list_project_evaluations(
             EvaluationSession,
             Task,
             User,
+            TaskBatch.name.label("batch_name"),
             latest_review_status.label("review_status"),
         )
         .join(Task, Task.id == EvaluationSession.task_id)
         .join(User, User.id == EvaluationSession.annotator_id)
+        .outerjoin(TaskBatch, TaskBatch.id == Task.batch_id)
         .where(*filters)
         .order_by(
             func.coalesce(
@@ -444,10 +448,12 @@ def list_project_evaluations(
                 status=evaluation.status,
                 completed_at=evaluation.submitted_at or evaluation.rejected_at,
                 batch_id=task.batch_id,
+                batch_name=batch_name,
+                task_type=task.task_type,
                 rubric_version=evaluation.rubric_version,
                 review_status=review_status,
             )
-            for evaluation, task, annotator, review_status in rows
+            for evaluation, task, annotator, batch_name, review_status in rows
         ],
         "page": page,
         "page_size": page_size,
@@ -477,13 +483,34 @@ def admin_evaluation_detail(
             .order_by(AuditLog.created_at)
         )
     )
+    actor_ids = {row.user_id for row in audit_rows if row.user_id is not None}
+    actor_names = (
+        {
+            user.id: user.display_name
+            for user in db.scalars(select(User).where(User.id.in_(actor_ids)))
+        }
+        if actor_ids
+        else {}
+    )
     audit_events = [
         {
             "event_type": row.event_type,
             "created_at": row.created_at,
             "user_id": row.user_id,
+            "actor_display_name": actor_names.get(row.user_id, "System"),
         }
         for row in audit_rows
     ]
     detail = evaluation_read(db, evaluation)
-    return AdminEvaluationDetail(**detail.model_dump(), audit_events=audit_events)
+    project = db.get(Project, evaluation.project_id)
+    task = db.get(Task, evaluation.task_id)
+    batch = db.get(TaskBatch, task.batch_id) if task and task.batch_id else None
+    annotator = db.get(User, evaluation.annotator_id)
+    return AdminEvaluationDetail(
+        **detail.model_dump(),
+        project_name=project.name if project else "Unnamed project",
+        batch_name=batch.name if batch else None,
+        annotator_display_name=annotator.display_name if annotator else "Former Annotator",
+        annotator_username=annotator.username if annotator else "unavailable",
+        audit_events=audit_events,
+    )
