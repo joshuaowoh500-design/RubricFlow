@@ -123,20 +123,19 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await expect(page).toHaveURL(/\/annotator/);
   });
 
-  test("idle warning can continue a session and explicit logout ends it", async ({ page }) => {
+  test("idle warning can continue a session and renewed inactivity expires it", async ({ page }) => {
     await page.clock.install();
     await login(page, accounts.annotator);
     await page.clock.fastForward("08:00");
     await expect(page.getByRole("dialog")).toContainText("expire in 2 minutes");
     await page.getByRole("button", { name: "Stay signed in" }).click();
     await expect(page.getByRole("dialog")).toBeHidden();
-    await page.clock.fastForward("08:00");
     const logoutResponse = page.waitForResponse(
       (response) => response.url().endsWith("/auth/logout") && response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "Log out now" }).click();
+    await page.clock.fastForward("10:00");
     expect((await logoutResponse).ok()).toBe(true);
-    await page.clock.resume();
+    await page.goto("/annotator");
     await expect(page).toHaveURL(/\/login/);
   });
 
@@ -148,5 +147,7 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await expect(page.locator(":focus")).toBeVisible();
     await page.getByRole("link", { name: "Organizations" }).click();
     await expect(page.getByRole("heading", { name: /Organizations/i })).toBeVisible();
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/login/);
   });
 });
