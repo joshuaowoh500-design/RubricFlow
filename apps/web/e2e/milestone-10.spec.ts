@@ -131,7 +131,12 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await page.getByRole("button", { name: "Stay signed in" }).click();
     await expect(page.getByRole("dialog")).toBeHidden();
     await page.clock.fastForward("08:00");
+    const logoutResponse = page.waitForResponse(
+      (response) => response.url().endsWith("/auth/logout") && response.request().method() === "POST",
+    );
     await page.getByRole("button", { name: "Log out now" }).click();
+    expect((await logoutResponse).ok()).toBe(true);
+    await page.clock.resume();
     await expect(page).toHaveURL(/\/login/);
   });
 
