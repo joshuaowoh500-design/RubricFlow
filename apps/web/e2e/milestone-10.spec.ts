@@ -80,6 +80,7 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
       .getByRole("navigation", { name: "Primary navigation" })
       .getByRole("link", { name: "Home", exact: true })
       .click();
+    await expect(page).toHaveURL(/\/admin(?:\?|$)/);
     await page.goBack();
     await expect(page.getByText(/Page 2 of 2/)).toBeVisible();
     await page.goForward();
