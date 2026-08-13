@@ -1,6 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { accounts, prepareReviewRecovery, seedAcceptanceJourney, type Seed } from "./support/api";
+import {
+  accounts,
+  prepareReviewRecovery,
+  seedAcceptanceJourney,
+  type Seed,
+  verifyAcceptanceIntegrity,
+} from "./support/api";
 
 async function login(page: Page, account: { email: string; password: string }) {
   await page.goto("/login");
@@ -45,6 +51,75 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await expect(page.getByText("e2e-task-01")).toBeVisible();
   });
 
+  test("owner creates an organization and observes readiness blocking on a new project", async ({ page }) => {
+    await login(page, accounts.owner);
+    await page.goto("/admin/organizations");
+    await page.getByLabel("Organization name").fill("E2E Browser Organization");
+    await page.getByLabel("Organization slug").fill("e2e-browser-organization");
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Organization projects" })).toBeVisible();
+    await page.getByLabel("Project name").fill("E2E Browser Project");
+    await page.getByLabel("Project slug").fill("e2e-browser-project");
+    await page.getByLabel("Project type").selectOption("text_evaluation");
+    await page.getByRole("button", { name: "Create project" }).click();
+    await expect(page.getByRole("heading", { name: "E2E Browser Project" })).toBeVisible();
+    await expect(page.getByText(/Complete \d+ required step\(s\) before activation/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Activate project" })).toBeDisabled();
+  });
+
+  test("admin list pagination, search, URL state, reload, and browser history remain coherent", async ({ page }) => {
+    await login(page, accounts.owner);
+    await page.goto("/admin/organizations?pageSize=10");
+    await expect(page.getByText(/Page 1 of 2/)).toBeVisible();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(page.getByText(/Page 2 of 2/)).toBeVisible();
+    await expect(page).toHaveURL(/page=2/);
+    await page.reload();
+    await expect(page.getByText(/Page 2 of 2/)).toBeVisible();
+    await page.getByRole("button", { name: "Previous" }).click();
+    await expect(page.getByText(/Page 1 of 2/)).toBeVisible();
+    await page.goBack();
+    await expect(page.getByText(/Page 2 of 2/)).toBeVisible();
+    await page.getByLabel("Search organizations").fill("Pagination Organization 01");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByLabel("Organization").getByRole("option", { name: "E2E Pagination Organization 01" })).toHaveCount(1);
+    await expect(page).toHaveURL(/search=Pagination/);
+  });
+
+  test("owner manages workforce lifecycle, roles, search, filters, and project membership", async ({ page }) => {
+    await login(page, accounts.owner);
+    await page.goto(`/admin/workforce?organization_id=${seed.organizationId}&project_id=${seed.projectId}`);
+    await page.getByLabel("Display name").fill("E2E Temporary Worker");
+    await page.getByLabel("Username", { exact: true }).fill("e2e-temporary-worker");
+    await page.getByLabel("Email address").fill("e2e-temporary-worker@example.com");
+    await page.getByLabel("Temporary password").fill("E2ETemporaryPassword1!");
+    await page.getByLabel("New account role").selectOption("annotator");
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page.getByRole("status")).toContainText("Annotator account created");
+    await page.getByLabel("Search users").fill("temporary worker");
+    await page.getByLabel("Filter by role").selectOption("annotator");
+    await page.getByRole("button", { name: "Apply" }).click();
+    const row = page.getByRole("row").filter({ hasText: "E2E Temporary Worker" });
+    await expect(row).toContainText("e2e-temporary-worker@example.com");
+    await row.getByRole("button", { name: "Add to project" }).click();
+    await expect(page.getByRole("status")).toContainText("Project membership added");
+    await row.getByRole("button", { name: "Edit" }).click();
+    await row.getByLabel("Display name for e2e-temporary-worker").fill("E2E Temporary Annotator");
+    await row.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("status")).toContainText("User information updated");
+    const updatedRow = page.getByRole("row").filter({ hasText: "E2E Temporary Annotator" });
+    page.once("dialog", (dialog) => dialog.accept());
+    await updatedRow.getByRole("button", { name: "Deactivate" }).click();
+    await expect(page.getByRole("status")).toContainText("Account deactivated");
+    await page.getByLabel("Filter by account status").selectOption("inactive");
+    await page.getByRole("button", { name: "Apply" }).click();
+    const inactiveRow = page.getByRole("row").filter({ hasText: "E2E Temporary Annotator" });
+    await expect(inactiveRow).toContainText("inactive");
+    page.once("dialog", (dialog) => dialog.accept());
+    await inactiveRow.getByRole("button", { name: "Remove user" }).click();
+    await expect(page.getByRole("status")).toContainText("User removed from the workforce");
+  });
+
   test("organization admin stays within authorized organization and project context", async ({ page }) => {
     await login(page, accounts.organizationAdmin);
     await page.getByRole("link", { name: "Organizations", exact: true }).click();
@@ -78,7 +153,66 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await page.goto(`/admin/projects/${seed.projectId}?section=rubrics`);
     await expect(page.getByText("E2E Quality Rubric")).toBeVisible();
     await expect(page.getByText("Published", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Create new version" })).toBeVisible();
+    await expect(page.getByText("Editing allowed: No")).toBeVisible();
+    await page.getByRole("button", { name: "Create new version" }).click();
+    await expect(page.getByRole("heading", { name: "Rubric details · v2" })).toBeVisible();
+    await page.getByLabel("Rubric description").fill("Browser-verified rubric version.");
+    await page.getByLabel("Evaluation instructions").fill("Score the response using every required criterion.");
+    await page.getByLabel("Playback guidance").fill("Review all media before scoring.");
+    await page.getByLabel("Rejection guidance").fill("Reject only when the task cannot be evaluated.");
+    await page.getByRole("button", { name: "Add rejection reason" }).click();
+    await page.getByLabel("Reason value").fill("invalid_media");
+    await page.getByLabel("Display label").fill("Invalid media");
+    await page.getByRole("button", { name: "Save rubric settings" }).click();
+    const criterionForm = page.getByRole("heading", { name: "Add criterion" }).locator("xpath=ancestor::form");
+    await criterionForm.getByLabel("Criterion title").fill("Observed issues");
+    await criterionForm.getByLabel("Criterion type").selectOption("multi_select");
+    await criterionForm.getByRole("button", { name: "Add option" }).click();
+    await criterionForm.getByLabel("Option 1").fill("None");
+    await criterionForm.getByRole("button", { name: "Add option" }).click();
+    await criterionForm.getByLabel("Option 2").fill("Unsupported claim");
+    await criterionForm.getByLabel("Exclusive option").first().check();
+    await criterionForm.getByRole("button", { name: "Add criterion" }).click();
+    await expect(page.getByText("Observed issues", { exact: true })).toBeVisible();
+    await page.getByLabel("Move Observed issues up").click();
+    await page.getByRole("button", { name: "Publish draft" }).click();
+    await expect(page.getByText("Editing allowed: No")).toBeVisible();
+  });
+
+  test("admin creates an atomic media batch then edits, cancels, and removes pending tasks", async ({ page }) => {
+    await login(page, accounts.owner);
+    await page.goto(`/admin/projects/${seed.ingestionProjectId}?section=tasks`);
+    await page.getByRole("button", { name: "Task batch" }).click();
+    const batchForm = page.getByRole("button", { name: "Create batch atomically" }).locator("xpath=ancestor::form");
+    await batchForm.getByLabel("Batch name").fill("E2E Browser Batch");
+    await batchForm.getByRole("button", { name: "Create batch atomically" }).click();
+    await expect(batchForm.getByRole("alert").first()).toBeVisible();
+    const firstEntry = batchForm.locator("div.rounded-xl.border").filter({ has: page.getByRole("heading", { name: "Task 1" }) });
+    await firstEntry.getByLabel("External ID").fill("e2e-batch-task-01");
+    await firstEntry.getByLabel("Media 1 type").selectOption("image");
+    await firstEntry.getByLabel("Media 1 HTTPS URL").fill("https://media.example.test/batch-01.png");
+    await firstEntry.getByLabel("Media 2 type").selectOption("text");
+    await firstEntry.getByLabel("Media 2 text").fill("Batch text response one.");
+    await batchForm.getByRole("button", { name: "Add task entry" }).click();
+    const secondEntry = batchForm.locator("div.rounded-xl.border").filter({ has: page.getByRole("heading", { name: "Task 2" }) });
+    await secondEntry.getByLabel("External ID").fill("e2e-batch-task-02");
+    await secondEntry.getByLabel("Media 1 type").selectOption("video");
+    await secondEntry.getByLabel("Media 1 HTTPS URL").fill("https://media.example.test/batch-02.mp4");
+    await secondEntry.getByLabel("Media 2 type").selectOption("text");
+    await secondEntry.getByLabel("Media 2 text").fill("Batch text response two.");
+    await batchForm.getByRole("button", { name: "Create batch atomically" }).click();
+    await expect(page.getByText("2 of 2 tasks created successfully.")).toBeVisible();
+
+    const firstTask = page.getByRole("article").filter({ hasText: "e2e-batch-task-01" });
+    await firstTask.getByRole("button", { name: "Edit" }).click();
+    await firstTask.getByLabel("Priority").fill("7");
+    await firstTask.getByRole("button", { name: "Save task" }).click();
+    await expect(firstTask.getByRole("button", { name: "Save task" })).toHaveCount(0);
+    await firstTask.getByRole("button", { name: "Cancel" }).click();
+    await expect(firstTask).toContainText("cancelled");
+    const secondTask = page.getByRole("article").filter({ hasText: "e2e-batch-task-02" });
+    await secondTask.getByRole("button", { name: "Remove" }).click();
+    await expect(secondTask).toHaveCount(0);
   });
 
   test("admin creates, filters, reassigns, bulk-creates, and cancels assignments", async ({ page }) => {
@@ -162,11 +296,15 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
   });
 
   test("admin recovers an unavailable review and the replacement reviewer receives it", async ({ page, playwright }) => {
+    await login(page, accounts.reviewer);
     const context = await playwright.request.newContext({
       baseURL: process.env.E2E_API_URL ?? "http://localhost:8000",
     });
-    await prepareReviewRecovery(context, seed);
+    seed.recoveryEvaluationId = await prepareReviewRecovery(context, seed);
     await context.dispose();
+
+    await page.goto("/reviewer");
+    await expect(page).toHaveURL(/\/login/);
 
     await login(page, accounts.owner);
     await page.goto(`/admin/projects/${seed.projectId}?section=review-recovery`);
@@ -233,5 +371,13 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await expect(page.getByRole("heading", { name: /Organizations/i })).toBeVisible();
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/login/);
+  });
+
+  test("persisted workflow state preserves history, uniqueness, and recovery invariants", async ({ playwright }) => {
+    const context = await playwright.request.newContext({
+      baseURL: process.env.E2E_API_URL ?? "http://localhost:8000",
+    });
+    await verifyAcceptanceIntegrity(context, seed);
+    await context.dispose();
   });
 });

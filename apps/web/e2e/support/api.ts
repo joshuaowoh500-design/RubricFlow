@@ -23,6 +23,7 @@ export type Seed = {
   unassignedTaskIds: string[];
   assignmentIds: string[];
   taskExternalIds: string[];
+  recoveryEvaluationId?: string;
 };
 
 async function json<T>(response: Awaited<ReturnType<APIRequestContext["fetch"]>>): Promise<T> {
@@ -42,6 +43,14 @@ export async function seedAcceptanceJourney(request: APIRequestContext): Promise
   const isolatedOrganization = await json<{ id: string }>(await request.post("/admin/organizations", {
     data: { name: "E2E Isolated Organization", slug: "e2e-isolated-org" },
   }));
+  for (let index = 1; index <= 11; index += 1) {
+    await json(await request.post("/admin/organizations", {
+      data: {
+        name: `E2E Pagination Organization ${String(index).padStart(2, "0")}`,
+        slug: `e2e-pagination-org-${String(index).padStart(2, "0")}`,
+      },
+    }));
+  }
   const project = await json<{ id: string }>(await request.post(`/admin/organizations/${organization.id}/projects`, {
     data: { name: "E2E Quality Project", slug: "e2e-quality-project", project_type: "text_evaluation" },
   }));
@@ -119,7 +128,7 @@ export async function seedAcceptanceJourney(request: APIRequestContext): Promise
   };
 }
 
-export async function prepareReviewRecovery(request: APIRequestContext, seed: Seed): Promise<void> {
+export async function prepareReviewRecovery(request: APIRequestContext, seed: Seed): Promise<string> {
   await loginApi(request, accounts.owner);
   const task = await json<{ id: string }>(await request.post(`/admin/projects/${seed.projectId}/tasks`, {
     data: { external_id: "e2e-recovery-task", task_type: "text", source_payload: { prompt: "Exercise review recovery." }, metadata: { suite: "milestone-10" }, priority: 0 },
@@ -144,4 +153,40 @@ export async function prepareReviewRecovery(request: APIRequestContext, seed: Se
   await json(await request.post(`/admin/projects/${seed.projectId}/members`, {
     data: { user_id: seed.recoveryReviewerId, project_role: "reviewer" },
   }));
+  return evaluation.id;
+}
+
+export async function verifyAcceptanceIntegrity(request: APIRequestContext, seed: Seed): Promise<void> {
+  await loginApi(request, accounts.owner);
+  const tasks = await json<{ items: Array<{ id: string; external_id: string; status: string }> }>(
+    await request.get(`/admin/projects/${seed.projectId}/tasks?page_size=100`),
+  );
+  expect(seed.taskExternalIds.every((externalId) => tasks.items.some((task) => task.external_id === externalId))).toBe(true);
+
+  const assignments = await json<{ items: Array<{ id: string; task_id: string; annotator_id: string; status: string }> }>(
+    await request.get(`/admin/projects/${seed.projectId}/assignments?page_size=100`),
+  );
+  const activeAssignments = assignments.items.filter((assignment) => ["assigned", "in_progress", "returned"].includes(assignment.status));
+  expect(new Set(activeAssignments.map((assignment) => `${assignment.task_id}:${assignment.annotator_id}`)).size).toBe(activeAssignments.length);
+  const assignmentDetail = await json<{ history: unknown[] }>(
+    await request.get(`/admin/assignments/${seed.assignmentIds[0]}`),
+  );
+  expect(assignmentDetail.history.length).toBeGreaterThan(0);
+
+  const evaluations = await json<{ items: Array<{ id: string; task_external_id: string; status: string; latest_review_status: string | null }> }>(
+    await request.get(`/admin/projects/${seed.projectId}/evaluations?page_size=100`),
+  );
+  const accepted = evaluations.items.find((evaluation) => evaluation.task_external_id === "e2e-task-01");
+  expect(accepted?.status).toBe("submitted");
+  expect(accepted?.latest_review_status).toBe("completed");
+  expect(seed.recoveryEvaluationId).toBeTruthy();
+  const recoveryReviews = await json<Array<{ status: string }>>(
+    await request.get(`/admin/evaluations/${seed.recoveryEvaluationId}/review-assignments`),
+  );
+  expect(recoveryReviews.filter((review) => ["assigned", "in_review"].includes(review.status))).toHaveLength(1);
+  expect(recoveryReviews.some((review) => review.status === "cancelled")).toBe(true);
+  const recovery = await json<{ items: Array<{ evaluation_id: string }> }>(
+    await request.get(`/admin/projects/${seed.projectId}/review-recovery?page_size=100`),
+  );
+  expect(recovery.items.some((item) => item.evaluation_id === seed.recoveryEvaluationId)).toBe(false);
 }
