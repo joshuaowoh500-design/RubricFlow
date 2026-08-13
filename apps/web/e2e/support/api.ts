@@ -1,9 +1,9 @@
 import { expect, type APIRequestContext } from "@playwright/test";
 
 export const accounts = {
-  owner: { email: "e2e-owner@example.test", password: "E2EOwnerPassword1!" },
-  annotator: { email: "e2e-annotator@example.test", password: "E2EWorkerPassword1!" },
-  reviewer: { email: "e2e-reviewer@example.test", password: "E2EWorkerPassword1!" },
+  owner: { email: "e2e-owner@example.com", password: "E2EOwnerPassword1!" },
+  annotator: { email: "e2e-annotator@example.com", password: "E2EWorkerPassword1!" },
+  reviewer: { email: "e2e-reviewer@example.com", password: "E2EWorkerPassword1!" },
 } as const;
 
 export type Seed = {

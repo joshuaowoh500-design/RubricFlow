@@ -28,7 +28,7 @@ Start PostgreSQL with an empty `rubricflow_e2e` database and export the same run
 export DATABASE_URL='postgresql+psycopg://rubricflow:local_development_only@localhost:5432/rubricflow_e2e'
 export JWT_SIGNING_SECRET='local-e2e-secret-with-at-least-32-bytes'
 export CORS_ORIGINS='http://127.0.0.1:3000'
-export ADMIN_BOOTSTRAP_EMAIL='e2e-owner@example.test'
+export ADMIN_BOOTSTRAP_EMAIL='e2e-owner@example.com'
 export ADMIN_BOOTSTRAP_USERNAME='e2e-owner'
 export ADMIN_BOOTSTRAP_PASSWORD='E2EOwnerPassword1!'
 export NEXT_PUBLIC_API_URL='http://127.0.0.1:8000'

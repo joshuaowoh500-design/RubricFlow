@@ -69,7 +69,7 @@ jobs:
       DATABASE_URL: postgresql+psycopg://rubricflow:local_development_only@localhost:5432/rubricflow_e2e
       JWT_SIGNING_SECRET: milestone-10-ci-only-secret-with-at-least-32-bytes
       CORS_ORIGINS: http://127.0.0.1:3000
-      ADMIN_BOOTSTRAP_EMAIL: e2e-owner@example.test
+      ADMIN_BOOTSTRAP_EMAIL: e2e-owner@example.com
       ADMIN_BOOTSTRAP_USERNAME: e2e-owner
       ADMIN_BOOTSTRAP_PASSWORD: E2EOwnerPassword1!
       NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
