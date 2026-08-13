@@ -94,6 +94,7 @@ export async function seedAcceptanceJourney(request: APIRequestContext): Promise
     taskExternalIds.push(external_id);
     assignmentIds.push(assignment.id);
   }
+  await json(await request.patch(`/admin/projects/${project.id}/status`, { data: { status: "active" } }));
   const unassignedTaskIds: string[] = [];
   for (const external_id of ["e2e-admin-task-01", "e2e-admin-task-02"]) {
     const task = await json<{ id: string }>(await request.post(`/admin/projects/${project.id}/tasks`, {
@@ -101,7 +102,6 @@ export async function seedAcceptanceJourney(request: APIRequestContext): Promise
     }));
     unassignedTaskIds.push(task.id);
   }
-  await json(await request.patch(`/admin/projects/${project.id}/status`, { data: { status: "active" } }));
   return {
     organizationId: organization.id,
     isolatedOrganizationId: isolatedOrganization.id,
