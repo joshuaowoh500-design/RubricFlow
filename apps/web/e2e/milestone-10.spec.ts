@@ -48,8 +48,9 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
   test("organization admin stays within authorized organization and project context", async ({ page }) => {
     await login(page, accounts.organizationAdmin);
     await page.getByRole("link", { name: "Organizations", exact: true }).click();
-    await expect(page.getByText("E2E Acceptance Organization")).toBeVisible();
-    await expect(page.getByText("E2E Isolated Organization")).toHaveCount(0);
+    const organizationSelector = page.getByLabel("Organization", { exact: true });
+    await expect(organizationSelector.getByRole("option", { name: "E2E Acceptance Organization" })).toHaveCount(1);
+    await expect(organizationSelector.getByRole("option", { name: "E2E Isolated Organization" })).toHaveCount(0);
     await page.goto(`/admin/organizations/${seed.organizationId}/projects`);
     await expect(page.getByRole("link", { name: "E2E Quality Project" })).toBeVisible();
     await page.getByRole("link", { name: "E2E Quality Project" }).click();
