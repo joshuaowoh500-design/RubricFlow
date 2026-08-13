@@ -142,10 +142,15 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
   test("narrow viewport retains landmarks, keyboard access, and primary navigation", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await login(page, accounts.owner);
-    await expect(page.getByRole("navigation", { name: "Primary navigation" })).toBeVisible();
+    const primaryNavigation = page.getByRole("navigation", { name: "Primary navigation" });
+    await expect(primaryNavigation).toBeVisible();
+    const homeLink = primaryNavigation.getByRole("link", { name: "Home", exact: true });
+    const organizationsLink = primaryNavigation.getByRole("link", { name: "Organizations", exact: true });
+    await homeLink.focus();
+    await expect(homeLink).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(page.locator(":focus")).toBeVisible();
-    await page.getByRole("link", { name: "Organizations" }).click();
+    await expect(organizationsLink).toBeFocused();
+    await organizationsLink.click();
     await expect(page.getByRole("heading", { name: /Organizations/i })).toBeVisible();
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/login/);
