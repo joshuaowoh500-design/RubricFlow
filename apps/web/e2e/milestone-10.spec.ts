@@ -117,6 +117,8 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await displayNameInput.fill("E2E Temporary Annotator");
     await displayNameInput.locator("xpath=ancestor::tr").getByRole("button", { name: "Save" }).click();
     await expect(page.getByRole("status")).toContainText("User information updated");
+    await page.getByLabel("Search users").fill("");
+    await page.getByRole("button", { name: "Apply" }).click();
     const updatedRow = page.getByRole("row").filter({ hasText: "E2E Temporary Annotator" });
     page.once("dialog", (dialog) => dialog.accept());
     await updatedRow.getByRole("button", { name: "Deactivate" }).click();
