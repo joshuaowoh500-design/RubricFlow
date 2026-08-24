@@ -24,6 +24,7 @@ from rubricflow_api.domain_models import (
     TaskStatus,
 )
 from rubricflow_api.evaluation_models import EvaluationSession, EvaluationStatus
+from rubricflow_api.evaluation_service import normalized_media, task_snapshot
 from rubricflow_api.export_models import DatasetExport, ExportStatus
 from rubricflow_api.export_schemas import ExportFilters
 from rubricflow_api.export_service import EXPORT_SCHEMA_VERSION, execute_export_job
@@ -125,14 +126,8 @@ def seed_export(factory: sessionmaker[Session]) -> tuple[uuid.UUID, uuid.UUID]:
             rubric_id=rubric.id,
             rubric_version=1,
             snapshot_schema_version=1,
-            task_snapshot={
-                "external_id": task.external_id,
-                "task_type": task.task_type,
-                "source_payload": task.source_payload,
-                "metadata": {},
-                "priority": 0,
-            },
-            media_snapshot={"layout": "single", "items": []},
+            task_snapshot=task_snapshot(task).model_dump(mode="json"),
+            media_snapshot=normalized_media(task).model_dump(mode="json"),
             rubric_snapshot={
                 "id": str(rubric.id),
                 "name": rubric.name,
