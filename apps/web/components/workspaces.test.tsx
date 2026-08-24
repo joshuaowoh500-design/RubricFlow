@@ -35,7 +35,7 @@ describe("Phase Three workspace components", () => {
       <ProjectList projects={[{ id: "project-1", organization_id: "org-1", name: "Search Quality", slug: "search-quality", description: null, project_type: "search_quality", status: "active", required_annotations_per_task: 1, review_required: true, completion_policy: "all_assigned", rejected_evaluations_count_as_valid: false, created_by_id: "admin-1", created_at: "2026-07-21", updated_at: "2026-07-21" }]} />,
     );
     expect(screen.getByText("Search Quality")).toBeInTheDocument();
-    expect(screen.getByText("active")).toBeInTheDocument();
+    expect(screen.getByText("Active")).toBeInTheDocument();
   });
 
   it("renders and validates rubric criterion management", () => {
@@ -47,8 +47,8 @@ describe("Phase Three workspace components", () => {
       />,
     );
     expect(screen.getByText("Accuracy")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Criterion name is required");
+    fireEvent.click(screen.getByRole("button", { name: "Add criterion" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Criterion title is required");
   });
 
   it("renders the annotator task queue", () => {

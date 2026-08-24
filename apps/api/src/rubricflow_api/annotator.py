@@ -20,6 +20,8 @@ from rubricflow_api.domain_models import (
     MembershipRole,
     OrganizationMembership,
     Project,
+    ProjectMembership,
+    ProjectMembershipRole,
     Task,
     TaskAssignment,
 )
@@ -94,6 +96,9 @@ def assignment_queue(
         OrganizationMembership.user_id == user.id,
         OrganizationMembership.is_active.is_(True),
         OrganizationMembership.membership_role == MembershipRole.ANNOTATOR,
+        ProjectMembership.user_id == user.id,
+        ProjectMembership.project_role == ProjectMembershipRole.ANNOTATOR,
+        ProjectMembership.is_active.is_(True),
     ]
     if assignment_status is not None:
         filters.append(TaskAssignment.status == assignment_status)
@@ -108,6 +113,11 @@ def assignment_queue(
             (OrganizationMembership.organization_id == Task.organization_id)
             & (OrganizationMembership.user_id == user.id),
         )
+        .join(
+            ProjectMembership,
+            (ProjectMembership.project_id == Task.project_id)
+            & (ProjectMembership.user_id == user.id),
+        )
         .where(*filters)
     )
     total = (
@@ -120,12 +130,17 @@ def assignment_queue(
                 (OrganizationMembership.organization_id == Task.organization_id)
                 & (OrganizationMembership.user_id == user.id),
             )
+            .join(
+                ProjectMembership,
+                (ProjectMembership.project_id == Task.project_id)
+                & (ProjectMembership.user_id == user.id),
+            )
             .where(*filters)
         )
         or 0
     )
     rows = db.execute(
-        base.order_by(Task.priority.desc(), TaskAssignment.assigned_at)
+        base.order_by(Task.priority.desc(), TaskAssignment.assigned_at, TaskAssignment.id)
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()

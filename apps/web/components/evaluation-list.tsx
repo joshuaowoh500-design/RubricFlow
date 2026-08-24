@@ -2,6 +2,7 @@ import type { AdminEvaluationSummary } from "@rubricflow/types";
 import Link from "next/link";
 
 import { EmptyState } from "./request-state";
+import { displayLabel, formatDateTime, taskLabel } from "../lib/display";
 
 export function EvaluationList({ evaluations }: { evaluations: AdminEvaluationSummary[] }) {
   if (!evaluations.length) {
@@ -25,13 +26,13 @@ export function EvaluationList({ evaluations }: { evaluations: AdminEvaluationSu
             <tr key={evaluation.id}>
               <td className="p-3">
                 <Link className="text-sky-400 hover:underline" href={`/admin/evaluations/${evaluation.id}`}>
-                  {evaluation.task_external_id}
+                  {taskLabel(evaluation.task_external_id, evaluation.task_type)}
                 </Link>
               </td>
-              <td className="p-3 font-mono text-xs">{evaluation.annotator_id}</td>
-              <td className="p-3 capitalize">{evaluation.status}</td>
-              <td className="p-3">{evaluation.completed_at ? new Date(evaluation.completed_at).toLocaleString() : "—"}</td>
-              <td className="p-3 font-mono text-xs">{evaluation.batch_id || "—"}</td>
+              <td className="p-3">{evaluation.annotator_display_name}<span className="block text-xs text-slate-400">@{evaluation.annotator_username}</span></td>
+              <td className="p-3">{displayLabel(evaluation.status)}<span className="block text-xs text-slate-400">Review: {displayLabel(evaluation.review_status, "Not created")}</span></td>
+              <td className="p-3">{formatDateTime(evaluation.completed_at)}</td>
+              <td className="p-3">{evaluation.batch_name || "No batch"}</td>
               <td className="p-3">v{evaluation.rubric_version}</td>
             </tr>
           ))}

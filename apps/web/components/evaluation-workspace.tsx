@@ -14,6 +14,7 @@ import {
   type IdleAutosaveRequest,
 } from "../lib/annotator-session";
 import { ApiError, apiRequest } from "../lib/auth";
+import { displayLabel, formatDateTime, userIdentity } from "../lib/display";
 import { DynamicRubricForm, emptyResponse, type EvaluationValues } from "./dynamic-rubric-form";
 import { InstructionPanel } from "./instruction-panel";
 import { MediaViewer } from "./media-viewer";
@@ -378,9 +379,9 @@ export function EvaluationWorkspace({
             </div>
             {terminal ? (
               <p className="mt-4 rounded-lg border border-emerald-900 bg-emerald-950/30 p-3 text-sm text-emerald-200" role="status">
-                This evaluation was {evaluation.status} and is read-only.
+                This evaluation is {displayLabel(evaluation.status).toLowerCase()} and read-only.
                 {evaluation.submitted_at || evaluation.rejected_at
-                  ? ` ${new Date(evaluation.submitted_at || evaluation.rejected_at || "").toLocaleString()}`
+                  ? ` ${formatDateTime(evaluation.submitted_at || evaluation.rejected_at)}`
                   : ""}
               </p>
             ) : null}
@@ -469,20 +470,20 @@ export function EvaluationWorkspace({
 export function ReadOnlyEvaluationDetail({
   evaluation,
 }: {
-  evaluation: Evaluation & { audit_events?: AdminEvaluationDetail["audit_events"] };
+  evaluation: Evaluation & Partial<Pick<AdminEvaluationDetail, "project_name" | "batch_name" | "annotator_display_name" | "annotator_username" | "audit_events">>;
 }) {
   const values = valuesFromEvaluation(evaluation);
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-sm text-sky-400">Read-only evaluation · {evaluation.status}</p>
+          <p className="text-sm text-sky-400">Read-only evaluation · {displayLabel(evaluation.status)}</p>
           <h2 className="mt-1 text-2xl font-semibold">{evaluation.task.external_id}</h2>
-          <p className="mt-1 text-sm text-slate-400">Annotator {evaluation.annotator_id} · Rubric v{evaluation.rubric_version}</p>
+          <p className="mt-1 text-sm text-slate-400">{evaluation.project_name ? `${evaluation.project_name} · ` : ""}Annotator: {userIdentity({ display_name: evaluation.annotator_display_name, username: evaluation.annotator_username }, { includeUsername: true })} · {evaluation.batch_name ?? "No batch"} · Rubric v{evaluation.rubric_version}</p>
         </div>
         <p className="text-sm text-slate-400">
           {evaluation.submitted_at || evaluation.rejected_at
-            ? new Date(evaluation.submitted_at || evaluation.rejected_at || "").toLocaleString()
+            ? formatDateTime(evaluation.submitted_at || evaluation.rejected_at)
             : "In progress"}
         </p>
       </header>
@@ -506,7 +507,7 @@ export function ReadOnlyEvaluationDetail({
         <ol className="mt-3 space-y-2 text-sm text-slate-300">
           {(evaluation.audit_events || []).map((event, index) => (
             <li className="rounded-lg border border-slate-800 p-3" key={`${event.event_type}-${index}`}>
-              {event.event_type.replaceAll("_", " ")} · {new Date(event.created_at).toLocaleString()}
+              {event.actor_display_name ?? "System"} · {displayLabel(event.event_type)} · {formatDateTime(event.created_at)}
             </li>
           ))}
         </ol>

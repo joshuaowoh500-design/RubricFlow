@@ -1,9 +1,11 @@
 "use client";
 
 import type { ReviewDecision, ReviewDetail } from "@rubricflow/types";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, apiRequest } from "../lib/auth";
+import { displayLabel, formatDateTime, userIdentity } from "../lib/display";
 import { ReadOnlyEvaluationDetail } from "./evaluation-workspace";
 import { ErrorState, LoadingState } from "./request-state";
 import { ReviewActionDialog } from "./review-action-dialog";
@@ -70,9 +72,17 @@ export function ReviewDetailView({ reviewId }: { reviewId: string }) {
   const active = review.status === "assigned" || review.status === "in_progress";
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4"><div><p className="text-sm uppercase tracking-wide text-sky-400">{review.assignment_method} assignment</p><p className="mt-1 capitalize">{review.decision || review.status.replaceAll("_", " ")}</p></div>{review.status === "assigned" ? <button className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50" disabled={busy} onClick={start} type="button">{busy ? "Starting…" : "Start review"}</button> : null}</div>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4"><div><p className="text-sm text-sky-400">{review.project_name} · {review.task_external_id}</p><p className="mt-1">{displayLabel(review.assignment_method)} assignment · {displayLabel(review.decision || review.status)}</p><p className="mt-1 text-sm text-slate-400">Annotator: {userIdentity({ display_name: review.annotator_display_name, username: review.annotator_username }, { includeUsername: true })} · Reviewer: {userIdentity({ display_name: review.reviewer_display_name, username: review.reviewer_username }, { includeUsername: true })}</p><p className="mt-1 text-xs text-slate-500">Submitted {formatDateTime(review.submission_time)} · Assigned {formatDateTime(review.assigned_at)}</p></div>{review.status === "assigned" ? <button className="rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50" disabled={busy} onClick={start} type="button">{busy ? "Starting…" : "Start review"}</button> : null}</div>
+      {!active ? <p className="rounded-lg border border-emerald-900 bg-emerald-950/30 p-3 text-sm text-emerald-200" role="status">Review decision recorded. <Link className="font-semibold underline" href="/reviewer">Return to the review queue</Link>.</p> : null}
       {error ? <ErrorState message={error} /> : null}
-      <ReadOnlyEvaluationDetail evaluation={review.evaluation} />
+      <ReadOnlyEvaluationDetail
+        evaluation={{
+          ...review.evaluation,
+          project_name: review.project_name,
+          annotator_display_name: review.annotator_display_name,
+          annotator_username: review.annotator_username,
+        }}
+      />
       <ReviewCommentEditor comments={pendingComments} criteria={review.evaluation.rubric.criteria} disabled={!active || busy} onChange={setPendingComments} onSave={saveComments} saving={busy} />
       {active ? <div className="flex flex-wrap justify-end gap-3"><button className="rounded-lg border border-amber-700 px-4 py-2 text-amber-200 disabled:opacity-50" disabled={busy} onClick={() => setAction("returned")} type="button">Return for correction</button><button className="rounded-lg border border-rose-700 px-4 py-2 text-rose-200 disabled:opacity-50" disabled={busy} onClick={() => setAction("rejected")} type="button">Reject</button><button className="rounded-lg bg-emerald-500 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50" disabled={busy} onClick={() => setAction("approved")} type="button">Approve</button></div> : null}
       <ReviewHistoryPanel comments={review.comments} history={review.history} />

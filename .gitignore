@@ -11,3 +11,5 @@ node_modules/
 coverage/
 dist/
 *.egg-info/
+playwright-report/
+test-results/

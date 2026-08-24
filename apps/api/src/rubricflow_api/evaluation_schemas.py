@@ -66,6 +66,16 @@ class MediaItem(StrictModel):
             raise ValueError("Media URL must not include credentials")
         return value
 
+    @field_validator("text")
+    @classmethod
+    def normalize_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Text content cannot be blank")
+        return cleaned
+
     @model_validator(mode="after")
     def validate_source(self):
         if self.media_type is MediaType.TEXT:
@@ -97,6 +107,14 @@ class RejectionReasonSnapshot(StrictModel):
     label: str = Field(min_length=1, max_length=160)
     comment_required: bool = False
 
+    @field_validator("value", "label")
+    @classmethod
+    def normalize_required_text(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Rejection reason values and labels cannot be blank")
+        return cleaned
+
 
 class InstructionSnapshot(StrictModel):
     title: str | None = Field(default=None, max_length=200)
@@ -121,6 +139,14 @@ class CriterionConfiguration(StrictModel):
     is_final_rationale: bool = False
     max_length: int = Field(default=10_000, ge=1, le=50_000)
     max_selected: int | None = Field(default=None, ge=1, le=100)
+
+    @field_validator("comment_required_options", "exclusive_options")
+    @classmethod
+    def validate_option_rules(cls, value: list[str]) -> list[str]:
+        cleaned = [option.strip() for option in value]
+        if any(not option for option in cleaned) or len(cleaned) != len(set(cleaned)):
+            raise ValueError("Option rules must contain unique non-empty values")
+        return cleaned
 
 
 class CriterionSnapshot(StrictModel):
@@ -257,13 +283,22 @@ class AdminEvaluationSummary(BaseModel):
     task_external_id: str
     task_id: uuid.UUID
     annotator_id: uuid.UUID
+    annotator_display_name: str
+    annotator_username: str
     status: EvaluationStatus
     completed_at: datetime | None
     batch_id: uuid.UUID | None
+    batch_name: str | None
+    task_type: str
     rubric_version: int
+    review_status: str | None
 
 
 class AdminEvaluationDetail(EvaluationRead):
+    project_name: str
+    batch_name: str | None
+    annotator_display_name: str
+    annotator_username: str
     audit_events: list[dict[str, Any]]
 
 

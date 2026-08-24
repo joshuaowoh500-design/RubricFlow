@@ -38,6 +38,12 @@ class MembershipRole(StrEnum):
     REVIEWER = "reviewer"
 
 
+class ProjectMembershipRole(StrEnum):
+    ADMIN = "admin"
+    ANNOTATOR = "annotator"
+    REVIEWER = "reviewer"
+
+
 class ProjectStatus(StrEnum):
     DRAFT = "draft"
     ACTIVE = "active"
@@ -94,6 +100,16 @@ class TaskStatus(StrEnum):
     RETURNED = "returned"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
+
+
+class TaskType(StrEnum):
+    TEXT = "text"
+    IMAGE = "image"
+    AUDIO = "audio"
+    VIDEO = "video"
+    MULTIMODAL = "multimodal"
+    TRANSLATION = "translation"
+    PREFERENCE_COMPARISON = "preference_comparison"
 
 
 class AssignmentStatus(StrEnum):
@@ -212,6 +228,52 @@ class Project(TimestampMixin, Base):
             "required_annotations_per_task >= 1",
             name="ck_project_required_annotations_positive",
         ),
+    )
+
+
+class ProjectMembership(Base):
+    __tablename__ = "project_memberships"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(index=True, nullable=False)
+    project_id: Mapped[uuid.UUID] = mapped_column(index=True, nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(index=True, nullable=False)
+    project_role: Mapped[ProjectMembershipRole] = mapped_column(
+        Enum(
+            ProjectMembershipRole,
+            name="project_membership_role",
+            values_callable=lambda values: [v.value for v in values],
+        ),
+        nullable=False,
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true", nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=func.now(),
+        nullable=False,
+    )
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["project_id", "organization_id"],
+            ["projects.id", "projects.organization_id"],
+            name="fk_project_membership_project_organization",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "user_id"],
+            ["organization_memberships.organization_id", "organization_memberships.user_id"],
+            name="fk_project_membership_organization_member",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("project_id", "user_id", name="uq_project_membership_user"),
+        Index("ix_project_membership_user_active", "user_id", "is_active"),
+        Index("ix_project_membership_project_role", "project_id", "project_role", "is_active"),
     )
 
 

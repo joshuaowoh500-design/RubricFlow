@@ -41,6 +41,7 @@ def bootstrap_admin() -> bool:
             raise RuntimeError("Bootstrap email or username is already assigned to another account")
         db.add(
             User(
+                display_name=username.replace("-", " ").replace(".", " ").title(),
                 email=email,
                 username=username,
                 password_hash=hash_password(settings.admin_bootstrap_password.get_secret_value()),

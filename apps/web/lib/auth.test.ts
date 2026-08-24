@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SESSION_LOGOUT_EVENT } from "./annotator-session";
-import { continueAnnotatorSession, dashboardPathForRole, logout } from "./auth";
+import { ApiError, apiRequest, continueAnnotatorSession, dashboardPathForRole, logout } from "./auth";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -90,5 +90,24 @@ describe("annotator session API", () => {
     expect(listener).toHaveBeenCalledOnce();
     expect((listener.mock.calls[0][0] as CustomEvent).detail).toBe("idle");
     window.removeEventListener(SESSION_LOGOUT_EVENT, listener);
+  });
+});
+
+describe("API validation errors", () => {
+  it("presents structured FastAPI validation details as an actionable field message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 422,
+        json: async () => ({
+          detail: [{ loc: ["body", "source_payload"], msg: "Field required" }],
+        }),
+      }),
+    );
+
+    await expect(apiRequest("/admin/projects/project-id/tasks", { method: "POST" })).rejects.toEqual(
+      new ApiError("source_payload: Field required", 422),
+    );
   });
 });

@@ -374,7 +374,7 @@ describe("Phase Four evaluation workspace", () => {
       target: { value: "Candidate is unavailable." },
     });
     fireEvent.click(screen.getByRole("button", { name: "Confirm rejection" }));
-    await waitFor(() => expect(screen.getByText(/rejected and is read-only/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/is rejected and read-only/i)).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Submit evaluation" })).not.toBeInTheDocument();
   });
 
@@ -390,7 +390,7 @@ describe("Phase Four evaluation workspace", () => {
     expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toHaveTextContent("Ctrl/⌘ + Enter");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.keyDown(window, { key: "Enter", ctrlKey: true });
-    await waitFor(() => expect(screen.getByText(/submitted and is read-only/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/is submitted and read-only/i)).toBeInTheDocument());
     expect(screen.getByRole("textbox", { name: "Final rationale" })).toBeDisabled();
   });
 
@@ -423,17 +423,22 @@ describe("Phase Four evaluation workspace", () => {
   it("renders the admin evaluation detail as read-only with audit history", () => {
     const detail: AdminEvaluationDetail = {
       ...completeEvaluation({ status: "submitted", submitted_at: "2026-07-22T00:03:00Z" }),
+      project_name: "Universal Evaluation",
+      batch_name: null,
+      annotator_display_name: "Ada Annotator",
+      annotator_username: "ada",
       audit_events: [
         {
           event_type: "evaluation_submitted",
           created_at: "2026-07-22T00:03:00Z",
           user_id: "annotator-1",
+          actor_display_name: "Ada Annotator",
         },
       ],
     };
     render(<ReadOnlyEvaluationDetail evaluation={detail} />);
     expect(screen.getByTestId("admin-evaluation-detail")).toBeInTheDocument();
-    expect(screen.getByText(/evaluation submitted ·/)).toBeInTheDocument();
+    expect(screen.getByText(/Ada Annotator · Evaluation submitted ·/)).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Final rationale" })).toBeDisabled();
   });
 });

@@ -7,5 +7,5 @@ import { ReviewDetailView } from "../../../../components/review-detail";
 
 export default function ReviewPage() {
   const reviewId = useParams<{ reviewId: string }>().reviewId;
-  return <DashboardShell title="Review evaluation"><ReviewDetailView reviewId={reviewId} /></DashboardShell>;
+  return <DashboardShell breadcrumbs={[{ label: "Review queue", href: "/reviewer" }, { label: "Current review" }]} title="Review evaluation"><ReviewDetailView reviewId={reviewId} /></DashboardShell>;
 }

@@ -62,7 +62,7 @@ describe("Phase 4.5 stabilization controls", () => {
   it("shows rubric status, version, and draft editability", () => {
     lifecycle();
     expect(screen.getByText("Quality rubric · v2")).toBeInTheDocument();
-    expect(screen.getByText("draft")).toBeInTheDocument();
+    expect(screen.getByText("Draft")).toBeInTheDocument();
     expect(screen.getByText("Editing allowed: Yes")).toBeInTheDocument();
   });
 
@@ -166,8 +166,21 @@ describe("Phase 4.5 stabilization controls", () => {
     });
   });
 
+  it("locks settings for terminal projects", () => {
+    render(
+      <ProjectCompletionSettings
+        disabled
+        onChange={vi.fn()}
+        onSave={vi.fn()}
+        project={{ ...project, status: "completed" }}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Settings locked" })).toBeDisabled();
+    expect(screen.getByLabelText("Completion policy")).toBeDisabled();
+  });
+
   it("renders the awaiting-review task status", () => {
     render(<TaskStatusBadge status="awaiting_review" />);
-    expect(screen.getByText("awaiting review")).toBeInTheDocument();
+    expect(screen.getByText("Awaiting review")).toBeInTheDocument();
   });
 });

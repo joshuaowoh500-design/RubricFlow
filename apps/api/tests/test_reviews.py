@@ -8,12 +8,13 @@ from sqlalchemy.exc import IntegrityError
 from rubricflow_api.domain_models import (
     AssignmentStatus,
     OrganizationMembership,
+    ProjectMembership,
     Task,
     TaskAssignment,
     TaskStatus,
 )
 from rubricflow_api.evaluation_models import EvaluationSession, EvaluationStatus
-from rubricflow_api.models import AuditLog, UserRole
+from rubricflow_api.models import AuditLog, User, UserRole
 from rubricflow_api.review_models import (
     ReviewAssignment,
     ReviewAssignmentStatus,
@@ -63,6 +64,11 @@ def setup_review_workspace(client: TestClient, create_user, *, reviewer_count: i
             json={"user_id": str(user.id), "membership_role": role},
         )
         assert response.status_code == 201, response.text
+        project_member = client.post(
+            f"/admin/projects/{project['id']}/members",
+            json={"user_id": str(user.id), "project_role": role},
+        )
+        assert project_member.status_code == 201, project_member.text
     rubric = client.post(
         f"/admin/projects/{project['id']}/rubrics",
         json={"name": "Review rubric", "version": 1},
@@ -191,6 +197,8 @@ def test_automatic_assignment_queue_and_role_separation(client, db, create_user)
     assert item["annotator_id"] != item["reviewer_id"]
     assert item["priority"] == 7
     assert item["rubric_name"] == "Review rubric"
+    assert item["annotator_display_name"] == workspace["annotator"].display_name
+    assert item["annotator_username"] == workspace["annotator"].username
 
     client.cookies.clear()
     login(client, workspace["annotator"].email)
@@ -262,6 +270,206 @@ def test_admin_can_assign_a_review_manually(client, db, create_user) -> None:
     assert duplicate.status_code == 409
 
 
+def test_review_recovery_queue_manual_assignment_and_authorization(client, db, create_user) -> None:
+    workspace = setup_review_workspace(client, create_user)
+    submitted = submit_task(client, workspace, "recovery-cancelled")
+    original = db.scalar(select(ReviewAssignment))
+    original.status = ReviewAssignmentStatus.CANCELLED.value
+    original.lock_version += 1
+    db.commit()
+
+    client.cookies.clear()
+    login(client, workspace["admin"].email)
+    queue = client.get(f"/admin/projects/{workspace['project']['id']}/review-recovery")
+    assert queue.status_code == 200, queue.text
+    item = queue.json()["items"][0]
+    assert item["task_external_id"] == "recovery-cancelled"
+    assert item["annotator_display_name"] == workspace["annotator"].display_name
+    assert item["previous_reviewer_display_name"] == workspace["reviewers"][0].display_name
+    assert item["recovery_reason"] == "review_assignment_cancelled"
+    assert item["review_cycle"] == 2
+    reviewers = client.get(
+        f"/admin/projects/{workspace['project']['id']}/review-recovery/reviewers"
+    )
+    assert reviewers.status_code == 200
+    assert reviewers.json()[0]["display_name"] == workspace["reviewers"][0].display_name
+    assigned = client.post(
+        f"/admin/evaluations/{submitted['evaluation']['id']}/review-assignment",
+        json={"reviewer_id": str(workspace["reviewers"][0].id)},
+    )
+    assert assigned.status_code == 201, assigned.text
+    assert (
+        client.get(f"/admin/projects/{workspace['project']['id']}/review-recovery").json()["total"]
+        == 0
+    )
+
+    client.cookies.clear()
+    login(client, workspace["reviewers"][0].email)
+    assert (
+        client.get(f"/admin/projects/{workspace['project']['id']}/review-recovery").status_code
+        == 403
+    )
+    client.cookies.clear()
+    login(client, workspace["annotator"].email)
+    assert (
+        client.get(f"/admin/projects/{workspace['project']['id']}/review-recovery").status_code
+        == 403
+    )
+
+
+def test_review_recovery_reports_no_reviewer_and_rejects_ineligible_manual_target(
+    client, create_user
+) -> None:
+    workspace = setup_review_workspace(client, create_user, reviewer_count=0)
+    submitted = submit_task(client, workspace, "recovery-unassigned")
+    ineligible = create_user(
+        email="ineligible-reviewer@example.com",
+        username="ineligible-reviewer",
+        role=UserRole.REVIEWER,
+    )
+    client.cookies.clear()
+    login(client, workspace["admin"].email)
+    queue = client.get(f"/admin/projects/{workspace['project']['id']}/review-recovery")
+    assert queue.status_code == 200
+    assert queue.json()["items"][0]["recovery_reason"] == "no_eligible_reviewer"
+    retry = client.post(
+        f"/admin/evaluations/{submitted['evaluation']['id']}/review-assignment/auto"
+    )
+    assert retry.status_code == 409
+    assert retry.json()["detail"] == "No eligible reviewer is available"
+    manual = client.post(
+        f"/admin/evaluations/{submitted['evaluation']['id']}/review-assignment",
+        json={"reviewer_id": str(ineligible.id)},
+    )
+    assert manual.status_code == 400
+    assert "active organization and project member" in manual.json()["detail"]
+
+
+def test_review_recovery_retries_automatic_assignment_for_inactive_reviewer(
+    client, db, create_user
+) -> None:
+    workspace = setup_review_workspace(client, create_user, reviewer_count=2)
+    submitted = submit_task(client, workspace, "recovery-inactive")
+    original = db.scalar(select(ReviewAssignment))
+    inactive = db.get(User, original.reviewer_id)
+    inactive.is_active = False
+    db.commit()
+
+    client.cookies.clear()
+    login(client, workspace["admin"].email)
+    queue = client.get(f"/admin/projects/{workspace['project']['id']}/review-recovery")
+    assert queue.status_code == 200
+    assert queue.json()["items"][0]["recovery_reason"] == "reviewer_inactive"
+    retry = client.post(
+        f"/admin/evaluations/{submitted['evaluation']['id']}/review-assignment/auto"
+    )
+    assert retry.status_code == 201, retry.text
+    assert retry.json()["id"] != str(original.id)
+    assert retry.json()["assignment_method"] == "automatic"
+    assert retry.json()["reviewer_id"] != str(inactive.id)
+    db.refresh(original)
+    assert original.status == ReviewAssignmentStatus.CANCELLED.value
+
+
+def test_review_recovery_blocks_reviewer_after_project_membership_is_lost(
+    client, db, create_user
+) -> None:
+    workspace = setup_review_workspace(client, create_user)
+    submit_task(client, workspace, "recovery-membership")
+    original = db.scalar(select(ReviewAssignment))
+    membership = db.scalar(
+        select(ProjectMembership).where(
+            ProjectMembership.project_id == original.project_id,
+            ProjectMembership.user_id == original.reviewer_id,
+        )
+    )
+    membership.is_active = False
+    db.commit()
+
+    client.cookies.clear()
+    login(client, workspace["reviewers"][0].email)
+    assert client.get(f"/reviewer/reviews/{original.id}").status_code == 404
+    client.cookies.clear()
+    login(client, workspace["admin"].email)
+    queue = client.get(f"/admin/projects/{workspace['project']['id']}/review-recovery")
+    assert queue.status_code == 200
+    assert queue.json()["items"][0]["recovery_reason"] == "reviewer_membership_removed"
+
+
+def test_review_recovery_reassignment_preserves_history_and_stale_protection(
+    client, db, create_user
+) -> None:
+    workspace = setup_review_workspace(client, create_user, reviewer_count=2)
+    submitted = submit_task(client, workspace, "recovery-reassign")
+    original = db.scalar(select(ReviewAssignment))
+    successor_reviewer = next(
+        reviewer for reviewer in workspace["reviewers"] if reviewer.id != original.reviewer_id
+    )
+    client.cookies.clear()
+    login(client, workspace["admin"].email)
+    unchanged = client.post(
+        f"/admin/reviews/{original.id}/reassign",
+        json={"reviewer_id": str(original.reviewer_id), "version": original.lock_version},
+    )
+    assert unchanged.status_code == 409
+    assert unchanged.json()["detail"] == "Select a different Reviewer"
+    response = client.post(
+        f"/admin/reviews/{original.id}/reassign",
+        json={"reviewer_id": str(successor_reviewer.id), "version": original.lock_version},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["id"] != str(original.id)
+    assert response.json()["reviewer_id"] == str(successor_reviewer.id)
+    db.refresh(original)
+    assert original.status == ReviewAssignmentStatus.CANCELLED.value
+    assert db.scalar(
+        select(ReviewHistory).where(
+            ReviewHistory.review_assignment_id == original.id,
+            ReviewHistory.action == "cancelled",
+        )
+    )
+    stale = client.post(
+        f"/admin/reviews/{original.id}/reassign",
+        json={"reviewer_id": str(successor_reviewer.id), "version": 0},
+    )
+    assert stale.status_code == 409
+    assert (
+        len(
+            list(
+                db.scalars(
+                    select(ReviewAssignment).where(
+                        ReviewAssignment.evaluation_id == uuid.UUID(submitted["evaluation"]["id"]),
+                        ReviewAssignment.status.in_(("assigned", "in_progress")),
+                    )
+                )
+            )
+        )
+        == 1
+    )
+
+
+def test_review_recovery_is_non_disclosing_across_organizations(client, create_user) -> None:
+    workspace = setup_review_workspace(client, create_user, reviewer_count=0)
+    submit_task(client, workspace, "recovery-private")
+    outsider = create_user(
+        email="recovery-outsider@example.com",
+        username="recovery-outsider",
+        role=UserRole.ADMIN,
+    )
+    client.cookies.clear()
+    login(client, outsider.email)
+    assert (
+        client.post(
+            "/admin/organizations", json={"name": "Recovery Outside", "slug": "recovery-outside"}
+        ).status_code
+        == 201
+    )
+    assert (
+        client.get(f"/admin/projects/{workspace['project']['id']}/review-recovery").status_code
+        == 404
+    )
+
+
 def test_admin_can_create_reviewer_account(client, create_user) -> None:
     admin = create_user(
         email="reviewer-creator@example.com",
@@ -315,6 +523,12 @@ def test_approval_locks_comments_and_completes_task(client, db, create_user) -> 
     assert approved.status_code == 200, approved.text
     assert approved.json()["decision"] == "approved"
     assert len(approved.json()["comments"]) == 2
+    assert approved.json()["project_name"] == "Review Project"
+    assert approved.json()["task_external_id"] == "review-task"
+    assert approved.json()["annotator_display_name"] == workspace["annotator"].display_name
+    assert approved.json()["reviewer_display_name"] == workspace["reviewers"][0].display_name
+    assert all(comment["author_display_name"] for comment in approved.json()["comments"])
+    assert all(entry["reviewer_display_name"] for entry in approved.json()["history"])
     assert db.get(Task, uuid.UUID(submitted["task"]["id"])).status is TaskStatus.COMPLETED
     assignment = db.get(TaskAssignment, uuid.UUID(submitted["assignment"]["id"]))
     assert assignment.status is AssignmentStatus.APPROVED
@@ -513,6 +727,10 @@ def test_multiple_annotations_complete_only_after_required_reviews(client, db, c
         f"/admin/organizations/{workspace['organization']['id']}/members",
         json={"user_id": str(second_annotator.id), "membership_role": "annotator"},
     )
+    client.post(
+        f"/admin/projects/{workspace['project']['id']}/members",
+        json={"user_id": str(second_annotator.id), "project_role": "annotator"},
+    )
     first = submit_task(client, workspace, "multi-review")
     client.cookies.clear()
     login(client, workspace["admin"].email)
@@ -566,6 +784,11 @@ def test_minimum_required_completes_after_review_threshold_with_surplus_work(
             json={"user_id": str(annotator.id), "membership_role": "annotator"},
         )
         assert response.status_code == 201, response.text
+        project_member = client.post(
+            f"/admin/projects/{workspace['project']['id']}/members",
+            json={"user_id": str(annotator.id), "project_role": "annotator"},
+        )
+        assert project_member.status_code == 201, project_member.text
     first = submit_task(client, workspace, "minimum-review-task")
     client.cookies.clear()
     login(client, workspace["admin"].email)
@@ -624,6 +847,10 @@ def test_return_cannot_reopen_task_completed_by_another_review(client, db, creat
     client.post(
         f"/admin/organizations/{workspace['organization']['id']}/members",
         json={"user_id": str(second_annotator.id), "membership_role": "annotator"},
+    )
+    client.post(
+        f"/admin/projects/{workspace['project']['id']}/members",
+        json={"user_id": str(second_annotator.id), "project_role": "annotator"},
     )
     first = submit_task(client, workspace, "terminal-review-task")
     client.cookies.clear()

@@ -48,6 +48,17 @@ def load_reviewer_migration():
     return module
 
 
+def load_workforce_migration():
+    path = (
+        Path(__file__).parents[1] / "alembic" / "versions" / "20260724_0006_workforce_management.py"
+    )
+    spec = importlib.util.spec_from_file_location("phase_five_point_five_migration", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_phase_three_migration_upgrade_and_downgrade_paths(monkeypatch) -> None:
     migration = load_migration()
     created: list[str] = []
@@ -257,3 +268,49 @@ def test_phase_five_migration_upgrade_and_downgrade_paths(monkeypatch) -> None:
     assert added_columns == [("refresh_tokens", "last_activity_at")]
     assert altered_columns == [("refresh_tokens", "last_activity_at")]
     assert dropped_columns == [("refresh_tokens", "last_activity_at")]
+
+
+def test_phase_five_point_five_workforce_migration_paths(monkeypatch) -> None:
+    migration = load_workforce_migration()
+    created: list[str] = []
+    dropped: list[str] = []
+    added_columns: list[tuple[str, str]] = []
+    dropped_columns: list[tuple[str, str]] = []
+    altered_columns: list[tuple[str, str]] = []
+    monkeypatch.setattr(migration.op, "get_bind", lambda: object())
+    monkeypatch.setattr(
+        migration.op,
+        "add_column",
+        lambda table, column: added_columns.append((table, column.name)),
+    )
+    monkeypatch.setattr(
+        migration.op,
+        "drop_column",
+        lambda table, column: dropped_columns.append((table, column)),
+    )
+    monkeypatch.setattr(
+        migration.op,
+        "alter_column",
+        lambda table, column, **kwargs: altered_columns.append((table, column)),
+    )
+    monkeypatch.setattr(migration.op, "execute", lambda *args, **kwargs: None)
+    monkeypatch.setattr(migration.op, "create_index", lambda *args, **kwargs: None)
+    monkeypatch.setattr(migration.op, "drop_index", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        migration.op,
+        "create_table",
+        lambda name, *columns, **kwargs: created.append(name),
+    )
+    monkeypatch.setattr(migration.op, "drop_table", lambda name: dropped.append(name))
+    monkeypatch.setattr(migration.project_membership_role, "create", lambda *args, **kwargs: None)
+    monkeypatch.setattr(migration.project_membership_role, "drop", lambda *args, **kwargs: None)
+
+    migration.upgrade()
+    migration.downgrade()
+
+    assert migration.down_revision == "20260722_0005"
+    assert added_columns == [("users", "display_name"), ("users", "deleted_at")]
+    assert altered_columns == [("users", "display_name")]
+    assert created == ["project_memberships"]
+    assert dropped == ["project_memberships"]
+    assert dropped_columns == [("users", "deleted_at"), ("users", "display_name")]

@@ -69,6 +69,11 @@ def setup_evaluation_workspace(client: TestClient, create_user) -> dict:
             json={"user_id": str(user.id), "membership_role": "annotator"},
         )
         assert response.status_code == 201, response.text
+        project_member = client.post(
+            f"/admin/projects/{project['id']}/members",
+            json={"user_id": str(user.id), "project_role": "annotator"},
+        )
+        assert project_member.status_code == 201, project_member.text
 
     rubric_response = client.post(
         f"/admin/projects/{project['id']}/rubrics",
@@ -625,6 +630,11 @@ def test_mixed_terminal_assignments_complete_task_and_cancelled_task_is_preserve
             json={"user_id": str(user.id), "membership_role": "annotator"},
         )
         assert response.status_code == 201, response.text
+        project_member = client.post(
+            f"/admin/projects/{workspace['project']['id']}/members",
+            json={"user_id": str(user.id), "project_role": "annotator"},
+        )
+        assert project_member.status_code == 201, project_member.text
     second_assignment = create_assignment_for_task(client, workspace, workspace["other"].id)
     cancelled_assignment = create_assignment_for_task(client, workspace, third.id)
     _expired_assignment = create_assignment_for_task(
@@ -927,11 +937,20 @@ def test_admin_read_only_evaluation_list_and_detail(
     )
     assert listed.status_code == 200, listed.text
     assert listed.json()["total"] == 1
-    assert listed.json()["items"][0]["task_external_id"] == "evaluation-001"
+    listed_item = listed.json()["items"][0]
+    assert listed_item["task_external_id"] == "evaluation-001"
+    assert listed_item["task_type"] == "multimodal"
+    assert listed_item["batch_id"] is None
+    assert listed_item["batch_name"] is None
+    assert listed_item["annotator_display_name"] == workspace["annotator"].display_name
     detail = client.get(f"/admin/evaluations/{evaluation['id']}")
     assert detail.status_code == 200, detail.text
     assert detail.json()["status"] == "submitted"
     assert len(detail.json()["responses"]) == 5
+    assert detail.json()["project_name"] == "Universal Evaluation"
+    assert detail.json()["annotator_display_name"] == workspace["annotator"].display_name
+    assert detail.json()["annotator_username"] == workspace["annotator"].username
+    assert all(event["actor_display_name"] for event in detail.json()["audit_events"])
     assert any(
         event["event_type"] == "evaluation_submitted" for event in detail.json()["audit_events"]
     )

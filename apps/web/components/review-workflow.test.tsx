@@ -39,6 +39,12 @@ function reviewDetail(status: "assigned" | "completed" = "assigned"): ReviewDeta
     submission_time: "2026-07-22T00:05:00Z",
     started_at: null,
     completed_at: status === "completed" ? "2026-07-22T00:10:00Z" : null,
+    project_name: "Safety",
+    task_external_id: "review-001",
+    annotator_display_name: "Ada Annotator",
+    annotator_username: "ada",
+    reviewer_display_name: "Rita Reviewer",
+    reviewer_username: "rita",
     evaluation: {
       id: ids.evaluation,
       organization_id: ids.organization,
@@ -63,8 +69,8 @@ function reviewDetail(status: "assigned" | "completed" = "assigned"): ReviewDeta
       responses: [{ id: "10000000-0000-4000-8000-000000000011", criterion_id: ids.criterion, criterion_snapshot: {} as never, response_type: "text", numeric_value: null, boolean_value: null, text_value: "A sound rationale", selected_options: null, created_at: "2026-07-22T00:01:00Z", updated_at: "2026-07-22T00:01:00Z" }],
       rejection: null,
     },
-    comments: status === "completed" ? [{ id: "10000000-0000-4000-8000-000000000012", author_id: ids.reviewer, criterion_id: null, comment: "Approved as submitted", created_at: "2026-07-22T00:10:00Z" }] : [],
-    history: [{ id: "10000000-0000-4000-8000-000000000013", reviewer_id: ids.reviewer, action: status === "completed" ? "approved" : "assigned", previous_status: null, new_status: status === "completed" ? "completed" : "assigned", comments_snapshot: {}, created_at: "2026-07-22T00:00:00Z" }],
+    comments: status === "completed" ? [{ id: "10000000-0000-4000-8000-000000000012", author_id: ids.reviewer, author_display_name: "Rita Reviewer", criterion_id: null, comment: "Approved as submitted", created_at: "2026-07-22T00:10:00Z" }] : [],
+    history: [{ id: "10000000-0000-4000-8000-000000000013", reviewer_id: ids.reviewer, reviewer_display_name: "Rita Reviewer", action: status === "completed" ? "approved" : "assigned", previous_status: null, new_status: status === "completed" ? "completed" : "assigned", comments_snapshot: {}, created_at: "2026-07-22T00:00:00Z" }],
   };
 }
 
@@ -76,7 +82,7 @@ describe("reviewer workflow", () => {
     render(<ReviewQueue reviews={[item]} />);
     expect(screen.getByRole("link", { name: "safety-42" })).toHaveAttribute("href", `/reviewer/reviews/${ids.review}`);
     expect(screen.getByText("Safety")).toBeInTheDocument();
-    expect(screen.getByText("worker-1")).toBeInTheDocument();
+    expect(screen.getByText("Ada Annotator · @worker-1")).toBeInTheDocument();
   });
 
   it("supports overall and criterion-specific comment drafts", () => {
