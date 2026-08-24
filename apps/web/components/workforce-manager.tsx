@@ -718,7 +718,7 @@ export function WorkforceManager({
                               : "bg-amber-950 text-amber-300"
                           }`}
                         >
-                          {user.account_status}
+                          {user.is_active ? "Active" : "Inactive"}
                         </span>
                       </td>
                       <td className="min-w-48 px-4 py-4 align-top">

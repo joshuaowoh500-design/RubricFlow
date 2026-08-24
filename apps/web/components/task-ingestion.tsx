@@ -5,6 +5,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { apiRequest } from "../lib/auth";
+import { displayLabel } from "../lib/display";
 import { allowedValue, positiveInt, replaceListQuery, uuidValue } from "../lib/list-state";
 import {
   draftFromTask,
@@ -291,7 +292,7 @@ export function TaskIngestion({
         <div className="flex items-center justify-between gap-3"><h2 className="text-xl font-semibold">Created tasks</h2><button className="rounded bg-slate-700 px-3 py-2 text-sm" disabled={taskLoading} onClick={() => void onTasksRefresh(listFilters)} type="button">Refresh</button></div>
         <div className="mt-4 grid gap-3 md:grid-cols-5">
           <input aria-label="Search task external ID" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" onChange={(event) => setListSearch(event.target.value)} placeholder="External ID" value={listSearch} />
-          <select aria-label="Task status filter" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" onChange={(event) => setListStatus(event.target.value)} value={listStatus}><option value="">All statuses</option>{(["pending", "assigned", "in_progress", "awaiting_review", "completed", "cancelled"] satisfies TaskStatus[]).map((status) => <option key={status} value={status}>{status}</option>)}</select>
+          <select aria-label="Task status filter" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" onChange={(event) => setListStatus(event.target.value)} value={listStatus}><option value="">All statuses</option>{(["pending", "assigned", "in_progress", "awaiting_review", "completed", "cancelled"] satisfies TaskStatus[]).map((status) => <option key={status} value={status}>{displayLabel(status)}</option>)}</select>
           <select aria-label="Task batch filter" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" onChange={(event) => setListBatchId(event.target.value)} value={listBatchId}><option value="">All batches</option>{batches.map((batch) => <option key={batch.id} value={batch.id}>{batch.name}</option>)}</select>
           <select aria-label="Task type filter" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" onChange={(event) => setListTaskType(event.target.value)} value={listTaskType}><option value="">All task types</option><option value={taskType}>{labelForTaskType(taskType)}</option></select>
           <button className="rounded bg-slate-700 px-3 py-2" onClick={() => onTaskPage(1, listFilters)} type="button">Apply filters</button>

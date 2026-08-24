@@ -19,10 +19,21 @@ export class ApiError extends Error {
 async function parseError(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as {
-      detail?: string | { message?: string; errors?: Record<string, string> };
+      detail?:
+        | string
+        | { message?: string; errors?: Record<string, string> }
+        | Array<{ loc?: Array<string | number>; msg?: string }>;
     };
     if (typeof body.detail === "string") return body.detail;
-    if (body.detail?.message) return body.detail.message;
+    if (Array.isArray(body.detail)) {
+      const messages = body.detail.flatMap((issue) => {
+        if (!issue.msg) return [];
+        const field = issue.loc?.filter((part) => part !== "body").at(-1);
+        return [field ? `${String(field)}: ${issue.msg}` : issue.msg];
+      });
+      if (messages.length) return messages.join("; ");
+    }
+    if (!Array.isArray(body.detail) && body.detail?.message) return body.detail.message;
     return "Request failed";
   } catch {
     return "Request failed";
