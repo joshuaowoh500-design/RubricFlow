@@ -3,7 +3,13 @@ from logging.config import fileConfig
 from sqlalchemy import engine_from_config, pool
 
 from alembic import context
-from rubricflow_api import domain_models, evaluation_models, models, review_models  # noqa: F401
+from rubricflow_api import (  # noqa: F401
+    domain_models,
+    evaluation_models,
+    export_models,
+    models,
+    review_models,
+)
 from rubricflow_api.config import settings
 from rubricflow_api.database import Base
 

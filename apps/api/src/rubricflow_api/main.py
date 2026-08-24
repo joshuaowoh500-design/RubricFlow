@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from rubricflow_api import admin, annotator, auth, evaluations, reviews, workspaces
+from rubricflow_api import admin, annotator, auth, evaluations, exports, reviews, workspaces
 from rubricflow_api.config import settings
 
 app = FastAPI(title="RubricFlow API", version="0.1.0")
@@ -15,6 +15,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(workspaces.router)
+app.include_router(exports.router)
 app.include_router(annotator.router)
 app.include_router(evaluations.annotator_router)
 app.include_router(evaluations.admin_router)

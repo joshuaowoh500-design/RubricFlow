@@ -22,6 +22,7 @@ function credentials(account: TestAccount) {
 export type Seed = {
   organizationId: string;
   isolatedOrganizationId: string;
+  isolatedProjectId: string;
   projectId: string;
   ingestionProjectId: string;
   annotatorId: string;
@@ -35,6 +36,7 @@ export type Seed = {
   taskExternalIds: string[];
   primaryReviewId?: string;
   recoveryEvaluationId?: string;
+  exportId?: string;
 };
 
 async function json<T>(response: Awaited<ReturnType<APIRequestContext["fetch"]>>): Promise<T> {
@@ -69,6 +71,9 @@ export async function seedAcceptanceJourney(request: APIRequestContext): Promise
   }));
   const ingestionProject = await json<{ id: string }>(await request.post(`/admin/organizations/${organization.id}/projects`, {
     data: { name: "E2E Ingestion Project", slug: "e2e-ingestion-project", project_type: "multimodal_evaluation" },
+  }));
+  const isolatedProject = await json<{ id: string }>(await request.post(`/admin/organizations/${isolatedOrganization.id}/projects`, {
+    data: { name: "E2E Isolated Project", slug: "e2e-isolated-project", project_type: "text_evaluation" },
   }));
   for (let index = 1; index <= 8; index += 1) {
     await json(await request.post(`/admin/projects/${ingestionProject.id}/tasks`, {
@@ -145,6 +150,7 @@ export async function seedAcceptanceJourney(request: APIRequestContext): Promise
   return {
     organizationId: organization.id,
     isolatedOrganizationId: isolatedOrganization.id,
+    isolatedProjectId: isolatedProject.id,
     projectId: project.id,
     ingestionProjectId: ingestionProject.id,
     annotatorId: workers[0].id,

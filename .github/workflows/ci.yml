@@ -38,6 +38,8 @@ jobs:
           --health-retries 10
     env:
       RUBRICFLOW_TEST_POSTGRES_URL: postgresql+psycopg://rubricflow:local_development_only@localhost:5432/rubricflow_test
+      DATABASE_URL: postgresql+psycopg://rubricflow:local_development_only@localhost:5432/rubricflow_test
+      JWT_SIGNING_SECRET: backend-ci-only-secret-with-at-least-32-bytes
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -47,6 +49,8 @@ jobs:
       - run: pip install -e 'apps/api[dev]'
       - run: ruff format --check apps/api
       - run: ruff check apps/api
+      - name: Verify Alembic upgrade and downgrade
+        run: cd apps/api && alembic upgrade head && alembic downgrade 20260724_0006 && alembic upgrade head
       - run: pytest apps/api/tests
 
   e2e:

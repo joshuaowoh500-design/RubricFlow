@@ -65,6 +65,6 @@ History rows are also append-only. Assignment, start, approval, rejection, retur
 
 ## Known Phase Five boundaries
 
-Phase Five does not implement reviewer calibration, consensus adjudication, analytics, dataset export, notification delivery, or private-object signed URL generation. Evaluation media continues to require browser-loadable HTTPS URLs.
+Phase Five does not implement reviewer calibration, consensus adjudication, analytics, notification delivery, or private-object signed URL generation. Phase 6 Milestone 1 can export canonical final review outcomes as documented in [Dataset export and delivery](dataset-export.md). Evaluation media continues to require browser-loadable HTTPS URLs.
 
 The Phase Five downgrade removes review-only tables. Reviewer accounts and memberships are preserved by mapping them to inactive Annotator records before the PostgreSQL enum types are rebuilt; this avoids destructive user deletion or accidental access after rollback. A `returned` task is mapped to `assigned`, the nearest Phase 4.5 state.

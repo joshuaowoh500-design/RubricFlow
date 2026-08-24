@@ -32,6 +32,38 @@ export type Page<T> = {
   pages: number;
 };
 
+export type ExportStatus = "pending" | "processing" | "completed" | "failed";
+export type ExportFormat = "jsonl";
+export type ExportFilters = {
+  batch_id?: string;
+  task_type?: TaskType;
+  final_outcome?: "approved" | "rejected" | "submitted";
+  submitted_from?: string;
+  submitted_to?: string;
+};
+export type DatasetExport = {
+  id: string;
+  organization_id: string;
+  project_id: string;
+  requested_by_user_id: string;
+  requester_display_name: string;
+  status: ExportStatus;
+  format: ExportFormat;
+  schema_version: string;
+  filters: ExportFilters;
+  total_records: number;
+  exported_records: number;
+  artifact_size_bytes: number | null;
+  checksum_algorithm: string | null;
+  checksum: string | null;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  failed_at: string | null;
+  failure_reason: string | null;
+  artifact_available: boolean;
+};
+
 export type MembershipRole = "owner" | "admin" | "annotator" | "reviewer";
 export type ProjectMembershipRole = "admin" | "annotator" | "reviewer";
 export type ProjectStatus = "draft" | "active" | "paused" | "completed" | "archived";

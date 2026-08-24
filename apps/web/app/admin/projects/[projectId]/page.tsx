@@ -19,6 +19,7 @@ import { useParams, usePathname, useRouter, useSearchParams } from "next/navigat
 import { DashboardShell } from "../../../../components/dashboard-shell";
 import { AssignmentAdministration } from "../../../../components/assignment-administration";
 import { EvaluationAdministration } from "../../../../components/evaluation-administration";
+import { DatasetExports } from "../../../../components/dataset-exports";
 import { ProjectCompletionSettings } from "../../../../components/project-completion-settings";
 import { ProjectOnboarding } from "../../../../components/project-onboarding";
 import { ReviewRecovery } from "../../../../components/review-recovery";
@@ -173,6 +174,7 @@ export default function ProjectDetailPage() {
       {section === "assignments" ? <AssignmentAdministration project={project} initialAssignmentPage={assignmentPage} tasks={taskOptions} batches={batchOptions} members={memberOptions} onChanged={refreshReadiness} /> : null}
       {section === "evaluations" ? <EvaluationAdministration batches={batchOptions} members={memberOptions} projectId={projectId} tasks={taskOptions} /> : null}
       {section === "review-recovery" ? <ReviewRecovery project={project} /> : null}
+      {section === "exports" ? <DatasetExports batches={batchOptions} project={project} /> : null}
       {error ? <div className="mt-6"><ErrorState message={error} /></div> : null}
     </DashboardShell>
   );

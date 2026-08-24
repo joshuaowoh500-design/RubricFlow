@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   accounts,
   enableRecoveryReviewer,
+  loginApi,
   prepareReviewRecovery,
   seedAcceptanceJourney,
   type Seed,
@@ -39,7 +40,7 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     }
     await page.goto(`/admin/projects/${seed.projectId}`);
     await expect(page.getByRole("heading", { name: "E2E Quality Project" })).toBeVisible();
-    for (const section of ["Overview", "Members", "Rubrics", "Task batches", "Tasks", "Assignments", "Evaluations", "Review recovery"]) {
+    for (const section of ["Overview", "Members", "Rubrics", "Task batches", "Tasks", "Assignments", "Evaluations", "Review recovery", "Exports"]) {
       await expect(page.getByRole("link", { name: section })).toBeVisible();
     }
     await page.getByRole("link", { name: "Tasks" }).click();
@@ -353,6 +354,35 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await page.getByRole("button", { name: "Approve" }).click();
     await page.getByRole("button", { name: "Confirm" }).click();
     await expect(page.getByText("Review decision recorded.")).toBeVisible();
+  });
+
+  test("admin creates and downloads a tenant-scoped canonical JSONL export", async ({ page, playwright }) => {
+    await login(page, accounts.owner);
+    await page.goto(`/admin/projects/${seed.projectId}?section=exports`);
+    await expect(page.getByRole("heading", { name: "Exports" })).toBeVisible();
+    await expect(page.getByText("No exports yet")).toBeVisible();
+    await page.getByLabel("Final outcome").selectOption("approved");
+    await page.getByRole("button", { name: "Create JSONL export" }).click();
+    await expect(page.getByRole("status")).toContainText("Export completed with 1 record(s)");
+    const downloadLink = page.getByRole("link", { name: "Download" });
+    await expect(downloadLink).toBeVisible();
+    const href = await downloadLink.getAttribute("href");
+    expect(href).toMatch(/\/admin\/projects\/[0-9a-f-]+\/exports\/[0-9a-f-]+\/download$/);
+    seed.exportId = href?.split("/").at(-2);
+    const downloadPromise = page.waitForEvent("download");
+    await downloadLink.click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/^rubricflow-e2e-quality-project-.*\.jsonl$/);
+
+    const isolatedContext = await playwright.request.newContext({
+      baseURL: process.env.E2E_API_URL ?? "http://localhost:8000",
+    });
+    await loginApi(isolatedContext, accounts.organizationAdmin);
+    const denied = await isolatedContext.get(
+      `/admin/projects/${seed.isolatedProjectId}/exports/${seed.exportId}`,
+    );
+    expect(denied.status()).toBe(404);
+    await isolatedContext.dispose();
   });
 
   test("admin recovers an unavailable review and the replacement reviewer receives it", async ({ page, playwright }) => {

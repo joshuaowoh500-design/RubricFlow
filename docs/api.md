@@ -2,6 +2,27 @@
 
 All endpoints use the existing HttpOnly cookie or Bearer-token authentication. Request bodies reject unknown fields. Reviewer endpoints require a `reviewer` account and an active Reviewer membership in the review's organization.
 
+## Dataset export and delivery
+
+- `POST /admin/projects/{project_id}/exports` creates and synchronously executes
+  an immutable JSONL export job. Controlled filters are `batch_id`, `task_type`,
+  `final_outcome`, `submitted_from`, and `submitted_to`.
+- `GET /admin/projects/{project_id}/exports` returns paginated history and
+  accepts `status`, `format`, `page`, and `page_size`.
+- `GET /admin/projects/{project_id}/exports/{export_id}` returns status,
+  filters, counts, timestamps, checksum, failure reason, and artifact
+  availability without returning artifact bytes or a storage path.
+- `GET /admin/projects/{project_id}/exports/{export_id}/download` returns a
+  completed artifact as an NDJSON attachment. Pending, processing, and failed
+  jobs return `409`.
+
+All endpoints require an Admin account plus active Owner/Admin organization
+membership. Export lookup binds both project and organization before resolving
+the export ID, so cross-project and cross-tenant guesses return a non-disclosing
+`404`. Zero eligible results and invalid filter/policy combinations return
+`422`. See [Dataset export and delivery](dataset-export.md) for the canonical
+eligibility and JSONL schema 1.0 contracts.
+
 ## Admin workforce management
 
 `GET /admin/users` returns an organization-scoped paginated workforce directory.

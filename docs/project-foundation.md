@@ -80,5 +80,8 @@ Audit events record organization creation, member changes, project creation and 
 
 - media upload, object storage, and signed URL resolution
 - reviewer approval, return, adjudication, and reopening
-- dataset export
 - analytics
+
+Controlled JSONL export of eligible canonical outcomes is documented in
+[Dataset export and delivery](dataset-export.md). Broader dataset analytics,
+reporting, and transformation remain out of scope.
