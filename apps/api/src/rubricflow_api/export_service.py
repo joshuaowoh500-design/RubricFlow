@@ -371,13 +371,13 @@ def execute_export_job(
         artifact, record_count = generate_artifact(db, export, project, filters)
     except HTTPException:
         raise
-    except Exception:
+    except Exception as exc:
         export.status = ExportStatus.FAILED.value
         export.failed_at = utc_now()
         export.failure_reason = "Export generation failed"
         export.artifact_content = None
         db.commit()
-        raise HTTPException(status_code=500, detail="Export generation failed") from None
+        raise HTTPException(status_code=500, detail="Export generation failed") from exc
     export.status = ExportStatus.COMPLETED.value
     export.total_records = record_count
     export.exported_records = record_count

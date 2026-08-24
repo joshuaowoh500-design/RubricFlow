@@ -171,7 +171,11 @@ def test_one_export_job_cannot_execute_twice_concurrently(export_sessions) -> No
                 results.append("completed")
             except HTTPException as exc:
                 db.rollback()
-                results.append(f"conflict:{exc.status_code}")
+                if exc.status_code == 500 and exc.__cause__ is not None:
+                    cause = exc.__cause__
+                    results.append(f"failure:{type(cause).__name__}:{cause}")
+                else:
+                    results.append(f"conflict:{exc.status_code}")
 
     threads = [threading.Thread(target=execute) for _ in range(2)]
     for thread in threads:
