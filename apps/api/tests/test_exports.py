@@ -415,6 +415,9 @@ def test_no_review_policy_valid_rejection_has_consistent_canonical_outcome(
         },
     )
     assert rejected.status_code == 200, rejected.text
+    project = db.get(Project, uuid.UUID(workspace["project"]["id"]))
+    project.status = ProjectStatus.ACTIVE
+    db.commit()
 
     client.cookies.clear()
     login(client, workspace["admin"].email)
