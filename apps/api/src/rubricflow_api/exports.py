@@ -118,10 +118,10 @@ def create_export(
             status_code=422,
             detail="Reviewed projects do not have unreviewed canonical outcomes",
         )
-    if not project.review_required and payload.filters.final_outcome in ("approved", "rejected"):
+    if not project.review_required and payload.filters.final_outcome == "approved":
         raise HTTPException(
             status_code=422,
-            detail="Review decisions are unavailable when project review is disabled",
+            detail="Approved review decisions are unavailable when project review is disabled",
         )
     if (
         payload.filters.final_outcome == "rejected"
