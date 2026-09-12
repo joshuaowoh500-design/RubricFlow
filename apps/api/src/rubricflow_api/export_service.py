@@ -99,14 +99,7 @@ def eligible_evaluations_query(project: Project, filters: ExportFilters) -> Sele
     if filters.submitted_to:
         statement = statement.where(EvaluationSession.submitted_at <= filters.submitted_to)
     if filters.final_outcome:
-        if filters.final_outcome == "submitted":
-            statement = statement.where(
-                EvaluationSession.status == EvaluationStatus.SUBMITTED,
-                ~select(ReviewAssignment.id)
-                .where(ReviewAssignment.evaluation_id == EvaluationSession.id)
-                .exists(),
-            )
-        else:
+        if project.review_required:
             statement = statement.where(
                 select(ReviewAssignment.id)
                 .where(
@@ -115,6 +108,10 @@ def eligible_evaluations_query(project: Project, filters: ExportFilters) -> Sele
                     ReviewAssignment.decision == filters.final_outcome,
                 )
                 .exists()
+            )
+        else:
+            statement = statement.where(
+                EvaluationSession.status == EvaluationStatus(filters.final_outcome)
             )
     return statement.order_by(
         Task.external_id, EvaluationSession.submitted_at, EvaluationSession.id
@@ -151,6 +148,19 @@ def _record(
 ) -> dict[str, Any]:
     rubric = evaluation.rubric_snapshot
     task_snapshot = evaluation.task_snapshot
+    criterion_order = {
+        str(criterion["id"]): index
+        for index, criterion in enumerate(rubric.get("criteria", []))
+        if criterion.get("id") is not None
+    }
+    ordered_responses = sorted(
+        responses,
+        key=lambda response: (
+            criterion_order.get(str(response.criterion_id), len(criterion_order)),
+            response.created_at,
+            response.id,
+        ),
+    )
     response_items = [
         {
             "criterion_id": str(response.criterion_id),
@@ -158,7 +168,7 @@ def _record(
             "response_type": response.response_type.value,
             "value": _response_value(response),
         }
-        for response in responses
+        for response in ordered_responses
     ]
     final_rationale = next(
         (
@@ -178,7 +188,11 @@ def _record(
         None,
     )
     review_payload = None
-    outcome = "submitted"
+    outcome = (
+        "rejected"
+        if evaluation.status == EvaluationStatus.REJECTED
+        else "submitted"
+    )
     if final_review is not None:
         outcome = final_review.decision or outcome
         review_payload = {
