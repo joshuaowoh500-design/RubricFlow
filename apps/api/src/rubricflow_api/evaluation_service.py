@@ -743,7 +743,7 @@ def reject_evaluation(
     db.execute(
         update(EvaluationSession)
         .where(EvaluationSession.id == evaluation.id)
-        .values(rejected_at=now)
+        .values(rejected_at=now, submitted_at=now)
     )
     db.add(
         EvaluationRejection(
