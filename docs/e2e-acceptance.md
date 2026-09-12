@@ -2,7 +2,7 @@
 
 Mandatory Milestone 10 adds a real Chromium acceptance journey with Playwright. The suite exercises the deployed web UI and API together; it does not mock application requests.
 
-The suite contains 16 serial tests for Owner/Admin, Organization Admin, two Annotators, and two Reviewers.
+The suite contains 17 serial tests for Owner/Admin, Organization Admin, two Annotators, and two Reviewers.
 
 ## Covered workflow
 
@@ -21,6 +21,7 @@ The serial acceptance journey deliberately shares the state created by its first
 - Role-denied direct URLs, cross-user/tenant isolation, deactivated-session denial, inactivity warning/continuation/automatic expiration, and Admin exclusion from the idle policy.
 - Narrow-viewport navigation, semantic landmarks, keyboard focus, labeled controls, and logout.
 - A post-journey API audit of tasks, assignment history and active uniqueness, terminal review state, review-recovery history, and duplicate-active-review prevention.
+- Phase 6 canonical JSONL export creation, completed history, record count, protected download, and cross-tenant denial.
 
 The setup uses the public API only to create deterministic prerequisite records. User-visible operations and assertions run in Chromium. Twelve assigned tasks force a second Annotator queue page, and eleven extra organizations force a second Admin page.
 

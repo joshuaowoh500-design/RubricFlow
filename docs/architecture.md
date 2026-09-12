@@ -1,6 +1,16 @@
 # Architecture
 
-RubricFlow is a monorepo with a Next.js web application, a FastAPI service, shared TypeScript packages, and PostgreSQL. Phase Two established the identity boundary: users, rotating refresh-token sessions, authentication audit logs, and role isolation. Phase Three added organization membership, projects, versioned rubrics, ordered criteria, task batches, flexible task payloads, and assignment queues. Phase Four added snapshot-driven evaluation sessions, typed criterion responses, normalized media presentation, optimistic autosave, rejection, terminal submission locking, queue navigation, and an Admin read-only result view. Phase 4.5 added immutable published rubrics, annotation completion policies, and the `awaiting_review` task boundary. Phase Five adds isolated Reviewer identities, manual and workload-balanced automatic review assignment, filtered reviewer queues, immutable comments/history, approval, rejection, correction returns, and completion-policy integration. Analytics and dataset export remain reserved for later phases.
+RubricFlow is a monorepo with a Next.js web application, a FastAPI service, shared TypeScript packages, and PostgreSQL. Phase Two established the identity boundary: users, rotating refresh-token sessions, authentication audit logs, and role isolation. Phase Three added organization membership, projects, versioned rubrics, ordered criteria, task batches, flexible task payloads, and assignment queues. Phase Four added snapshot-driven evaluation sessions, typed criterion responses, normalized media presentation, optimistic autosave, rejection, terminal submission locking, queue navigation, and an Admin read-only result view. Phase 4.5 added immutable published rubrics, annotation completion policies, and the `awaiting_review` task boundary. Phase Five adds isolated Reviewer identities, manual and workload-balanced automatic review assignment, filtered reviewer queues, immutable comments/history, approval, rejection, correction returns, and completion-policy integration. Phase 6 Milestone 1 adds controlled JSONL dataset delivery; analytics remains reserved for later milestones.
+
+Dataset export eligibility is a backend service over canonical task,
+assignment, evaluation, and final-review state. It excludes active, cancelled,
+returned, and superseded work and respects project rejection policy. A
+tenant-bound job row freezes schema version, filters, artifact bytes, counts,
+safe filename, and SHA-256 checksum in one transaction. Completed artifacts are
+immutable and downloaded only through project authorization; worker identities
+are organization-scoped pseudonyms. The synchronous job boundary can move to a
+worker/object-store implementation later without changing the public contract.
+See [Dataset export and delivery](dataset-export.md).
 
 Phase 5.5 Milestone 1 adds the Admin workforce control plane. User-facing
 identity data is stored on the account, account removal preserves historical

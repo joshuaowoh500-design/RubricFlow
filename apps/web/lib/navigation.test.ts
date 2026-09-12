@@ -5,6 +5,7 @@ import { projectSectionFromQuery, projectSectionHref } from "./navigation";
 describe("Project navigation state", () => {
   it("supports direct section links and falls back safely", () => {
     expect(projectSectionFromQuery("evaluations")).toBe("evaluations");
+    expect(projectSectionFromQuery("exports")).toBe("exports");
     expect(projectSectionFromQuery("not-a-section")).toBe("overview");
     expect(projectSectionFromQuery(null)).toBe("overview");
   });

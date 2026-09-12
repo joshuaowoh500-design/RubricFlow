@@ -7,6 +7,7 @@ export const PROJECT_SECTIONS = [
   { key: "assignments", label: "Assignments" },
   { key: "evaluations", label: "Evaluations" },
   { key: "review-recovery", label: "Review recovery" },
+  { key: "exports", label: "Exports" },
 ] as const;
 
 export type ProjectSection = (typeof PROJECT_SECTIONS)[number]["key"];
