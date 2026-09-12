@@ -5,6 +5,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from test_evaluations import setup_evaluation_workspace, start_evaluation
 from test_reviews import login, reviewer_queue, setup_review_workspace, submit_task
 
 from rubricflow_api.domain_models import OrganizationMembership, Project, ProjectStatus, Task
@@ -398,3 +399,43 @@ def test_returned_cycle_is_superseded_by_latest_approved_canonical_result(
     assert record["evaluation"]["final_rationale"] == "Corrected canonical rationale"
     assert "Canonical approval comment" in artifact
     assert "Stale return-cycle comment" not in artifact
+
+
+
+def test_no_review_policy_valid_rejection_has_consistent_canonical_outcome(
+    client, db, create_user
+) -> None:
+    workspace = setup_evaluation_workspace(client, create_user)
+    evaluation = start_evaluation(client, workspace)
+    rejected = client.post(
+        f"/annotator/evaluations/{evaluation['id']}/reject",
+        json={
+            "version": 0,
+            "rejection_reason": "missing_media",
+            "additional_comment": "Required media could not be loaded.",
+        },
+    )
+    assert rejected.status_code == 200, rejected.text
+
+    client.cookies.clear()
+    login(client, workspace["admin"].email)
+    response = client.post(
+        f"/admin/projects/{workspace['project']['id']}/exports",
+        json={"filters": {"final_outcome": "rejected"}},
+    )
+    assert response.status_code == 201, response.text
+    download = client.get(
+        f"/admin/projects/{workspace['project']['id']}/exports/"
+        f"{response.json()['id']}/download"
+    )
+    record = json.loads(download.text)
+    assert record["evaluation"]["status"] == "rejected"
+    assert record["evaluation"]["rejection"]["outcome"] == "rejected"
+    assert record["review"] is None
+    assert record["provenance"]["canonical_outcome"] == "rejected"
+
+    submitted_only = client.post(
+        f"/admin/projects/{workspace['project']['id']}/exports",
+        json={"filters": {"final_outcome": "submitted"}},
+    )
+    assert submitted_only.status_code == 422
