@@ -362,7 +362,7 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
   test("admin creates and downloads a tenant-scoped canonical JSONL export", async ({ page, playwright }) => {
     await login(page, accounts.owner);
     await page.goto(`/admin/projects/${seed.projectId}?section=exports`);
-    await expect(page.getByRole("heading", { name: "Exports" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Exports", exact: true })).toBeVisible();
     await expect(page.getByText("No exports yet")).toBeVisible();
     await page.getByLabel("Final outcome").selectOption("approved");
     await page.getByRole("button", { name: "Create JSONL export" }).click();
