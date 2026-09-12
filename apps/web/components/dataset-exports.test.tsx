@@ -71,7 +71,7 @@ describe("Phase 6 dataset exports", () => {
     render(<DatasetExports batches={[batch]} project={project} />);
     expect(screen.getByText("Loading exports…")).toBeInTheDocument();
     expect(await screen.findByText("Olivia Owner")).toBeInTheDocument();
-    expect(screen.getByText("Completed")).toBeInTheDocument();
+    expect(screen.getAllByText("Completed")).toHaveLength(2);
     expect(screen.getByText("abc123456789…")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute(
       "href",
