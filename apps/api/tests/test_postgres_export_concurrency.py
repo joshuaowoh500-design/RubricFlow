@@ -187,7 +187,6 @@ def test_one_export_job_cannot_execute_twice_concurrently(export_sessions) -> No
         assert stored.artifact_content is not None
 
 
-
 def test_completed_export_rejects_core_update(export_sessions) -> None:
     project_id, export_id = seed_export(export_sessions)
     with export_sessions() as db:
