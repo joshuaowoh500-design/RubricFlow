@@ -6,9 +6,9 @@ from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import (
+    DDL,
     BigInteger,
     CheckConstraint,
-    DDL,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
