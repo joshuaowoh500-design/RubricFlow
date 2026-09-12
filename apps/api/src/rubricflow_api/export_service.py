@@ -188,11 +188,7 @@ def _record(
         None,
     )
     review_payload = None
-    outcome = (
-        "rejected"
-        if evaluation.status == EvaluationStatus.REJECTED
-        else "submitted"
-    )
+    outcome = "rejected" if evaluation.status == EvaluationStatus.REJECTED else "submitted"
     if final_review is not None:
         outcome = final_review.decision or outcome
         review_payload = {
