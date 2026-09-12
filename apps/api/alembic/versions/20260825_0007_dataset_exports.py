@@ -82,9 +82,34 @@ def upgrade() -> None:
         "dataset_exports",
         ["project_id", "created_at", "id"],
     )
+    op.execute(
+        """
+        CREATE FUNCTION prevent_completed_dataset_export_mutation()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        AS $
+        BEGIN
+            IF OLD.status = 'completed' AND NEW IS DISTINCT FROM OLD THEN
+                RAISE EXCEPTION 'Completed dataset exports are immutable';
+            END IF;
+            RETURN NEW;
+        END;
+        $;
+        """
+    )
+    op.execute(
+        """
+        CREATE TRIGGER trg_dataset_exports_completed_immutable
+        BEFORE UPDATE ON dataset_exports
+        FOR EACH ROW
+        EXECUTE FUNCTION prevent_completed_dataset_export_mutation();
+        """
+    )
 
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER IF EXISTS trg_dataset_exports_completed_immutable ON dataset_exports")
+    op.execute("DROP FUNCTION IF EXISTS prevent_completed_dataset_export_mutation()")
     op.drop_index("ix_dataset_export_project_created", table_name="dataset_exports")
     op.drop_index("ix_dataset_exports_created_at", table_name="dataset_exports")
     op.drop_index("ix_dataset_exports_status", table_name="dataset_exports")
