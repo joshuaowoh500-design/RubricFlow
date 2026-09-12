@@ -7,7 +7,8 @@ from collections.abc import Generator
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from rubricflow_api.database import Base
@@ -183,4 +184,27 @@ def test_one_export_job_cannot_execute_twice_concurrently(export_sessions) -> No
         stored = db.get(DatasetExport, export_id)
         assert stored.status == ExportStatus.COMPLETED.value
         assert stored.exported_records == 1
+        assert stored.artifact_content is not None
+
+
+
+def test_completed_export_rejects_core_update(export_sessions) -> None:
+    project_id, export_id = seed_export(export_sessions)
+    with export_sessions() as db:
+        project = db.get(Project, project_id)
+        execute_export_job(db, export_id, project, ExportFilters())
+        db.commit()
+
+    with export_sessions() as db:
+        with pytest.raises(DBAPIError, match="immutable"):
+            db.execute(
+                update(DatasetExport)
+                .where(DatasetExport.id == export_id)
+                .values(filters_json={"tampered": True})
+            )
+            db.commit()
+        db.rollback()
+        stored = db.get(DatasetExport, export_id)
+        assert stored.status == ExportStatus.COMPLETED.value
+        assert stored.filters_json == {}
         assert stored.artifact_content is not None
