@@ -8,8 +8,8 @@ from typing import Any
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
-    DateTime,
     DDL,
+    DateTime,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
