@@ -87,14 +87,14 @@ def upgrade() -> None:
         CREATE FUNCTION prevent_completed_dataset_export_mutation()
         RETURNS trigger
         LANGUAGE plpgsql
-        AS $
+        AS $trigger$
         BEGIN
             IF OLD.status = 'completed' AND NEW IS DISTINCT FROM OLD THEN
                 RAISE EXCEPTION 'Completed dataset exports are immutable';
             END IF;
             RETURN NEW;
         END;
-        $;
+        $trigger$;
         """
     )
     op.execute(
