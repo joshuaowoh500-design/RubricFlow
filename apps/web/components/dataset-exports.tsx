@@ -236,6 +236,7 @@ export function DatasetExports({
               <tr>
                 {[
                   "Created",
+                  "Completed",
                   "Requester",
                   "Status",
                   "Format",
@@ -250,6 +251,9 @@ export function DatasetExports({
               {data.items.map((item) => (
                 <tr key={item.id}>
                   <td className="px-4 py-3">{formatDateTime(item.created_at)}</td>
+                  <td className="px-4 py-3">
+                    {item.completed_at ? formatDateTime(item.completed_at) : "Not completed"}
+                  </td>
                   <td className="px-4 py-3">{item.requester_display_name}</td>
                   <td className="px-4 py-3">{displayLabel(item.status)}</td>
                   <td className="px-4 py-3 uppercase">{item.format}</td>
