@@ -401,7 +401,6 @@ def test_returned_cycle_is_superseded_by_latest_approved_canonical_result(
     assert "Stale return-cycle comment" not in artifact
 
 
-
 def test_no_review_policy_valid_rejection_has_consistent_canonical_outcome(
     client, db, create_user
 ) -> None:
@@ -425,8 +424,7 @@ def test_no_review_policy_valid_rejection_has_consistent_canonical_outcome(
     )
     assert response.status_code == 201, response.text
     download = client.get(
-        f"/admin/projects/{workspace['project']['id']}/exports/"
-        f"{response.json()['id']}/download"
+        f"/admin/projects/{workspace['project']['id']}/exports/{response.json()['id']}/download"
     )
     record = json.loads(download.text)
     assert record["evaluation"]["status"] == "rejected"
