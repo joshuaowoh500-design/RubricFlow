@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+
 import { expect, test, type Page } from "@playwright/test";
 
 import {
@@ -373,6 +376,28 @@ test.describe.serial("Mandatory Milestone 10 acceptance journey", () => {
     await downloadLink.click();
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toMatch(/^rubricflow-e2e-quality-project-.*\.jsonl$/);
+    const downloadPath = await download.path();
+    expect(downloadPath).not.toBeNull();
+    const artifact = await readFile(downloadPath!);
+    const lines = artifact.toString("utf8").trimEnd().split("\n");
+    expect(lines).toHaveLength(1);
+    const record = JSON.parse(lines[0]);
+    expect(record.schema_version).toBe("1.0");
+    expect(record.project.id).toBe(seed.projectId);
+    expect(record.provenance.canonical_outcome).toBe("approved");
+
+    const ownerContext = await playwright.request.newContext({
+      baseURL: process.env.E2E_API_URL ?? "http://localhost:8000",
+    });
+    await loginApi(ownerContext, accounts.owner);
+    const detail = await ownerContext.get(
+      `/admin/projects/${seed.projectId}/exports/${seed.exportId}`,
+    );
+    expect(detail.ok()).toBe(true);
+    const metadata = await detail.json();
+    expect(createHash("sha256").update(artifact).digest("hex")).toBe(metadata.checksum);
+    expect(artifact.byteLength).toBe(metadata.artifact_size_bytes);
+    await ownerContext.dispose();
 
     const isolatedContext = await playwright.request.newContext({
       baseURL: process.env.E2E_API_URL ?? "http://localhost:8000",
