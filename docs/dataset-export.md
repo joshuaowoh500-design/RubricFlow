@@ -7,10 +7,11 @@ database dumps.
 
 ## Eligibility policy
 
-Eligibility is implemented once in `export_service.eligible_evaluations_query`.
-Every exported line must belong to the requested organization and project, and
-the project must be active, paused, completed, or archived. Draft projects
-cannot export.
+Canonical result eligibility and outcome filtering are implemented in
+`export_service.eligible_evaluations_query`. The creation route separately
+enforces the project-lifecycle precondition: the project must be active,
+paused, completed, or archived, so draft projects cannot export. Every exported
+line must belong to the requested organization and project.
 
 The task must be `completed`. In-progress, returned, pending, awaiting-review,
 and cancelled tasks are excluded. For projects with review enabled, the
@@ -88,7 +89,9 @@ single-use transition prevent a job from executing twice.
 
 Completion atomically stores the exact filters, schema version, record count,
 artifact size, safe generated filename, bytes, and SHA-256 checksum. Completed
-ORM records reject later updates. A newer dataset always creates a new export.
+records reject later updates both through the ORM and through a PostgreSQL
+trigger, including SQLAlchemy Core, bulk, and direct-SQL update paths. A newer
+dataset always creates a new export.
 Handled generation failures become terminal `failed` jobs with a generic safe
 reason and no artifact; validation failures create no job.
 
@@ -123,8 +126,9 @@ artifact contents, credentials, or secrets.
 ## Admin UI
 
 The project `Exports` section creates filtered JSONL exports and shows paginated
-history with requester, status, format, schema version, record count, checksum
-summary, failure reason, refresh, and completed download action. It never shows
+history with requested and completed timestamps, requester, status, format,
+schema version, record count, checksum summary, failure reason, refresh, and
+completed download action. It never shows
 the internal artifact bytes or a storage path and contains no analytics.
 
 ## Development and testing
@@ -132,10 +136,13 @@ the internal artifact bytes or a storage path and contains no analytics.
 Apply the Alembic migration before using the endpoints. Backend tests cover
 eligibility, canonical review cycles, snapshots/responses, privacy, checksum,
 immutability, filters, pagination, safe download, authorization, tenant/project
-scope, audit events, failures, and single execution. Frontend tests cover form,
-history, loading/error/failure states, refresh, download visibility, and no
-artifact-path leakage. The Playwright journey creates and downloads a real
-reviewed export and proves an unauthorized organization context receives 404.
+scope, audit events, failures, single execution, policy-valid no-review
+rejections, deterministic criterion ordering, and database-level immutability.
+Frontend tests cover form, history, loading/error/failure states, refresh,
+download visibility, and no artifact-path leakage. The Playwright journey
+creates and downloads a real reviewed export, parses its JSONL, verifies schema,
+content, size, and checksum, and proves an unauthorized organization context
+receives 404.
 
 ## Current limitations
 
