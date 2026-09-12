@@ -9,6 +9,7 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     DateTime,
+    DDL,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -109,3 +110,49 @@ def prevent_completed_export_mutation(
     prior_status = status_history.deleted[0] if status_history.deleted else target.status
     if prior_status == ExportStatus.COMPLETED.value:
         raise ValueError("Completed dataset exports are immutable")
+
+
+_COMPLETED_EXPORT_IMMUTABILITY_FUNCTION = DDL(
+    """
+    CREATE OR REPLACE FUNCTION prevent_completed_dataset_export_mutation()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+    BEGIN
+        IF OLD.status = 'completed' AND NEW IS DISTINCT FROM OLD THEN
+            RAISE EXCEPTION 'Completed dataset exports are immutable';
+        END IF;
+        RETURN NEW;
+    END;
+    $$;
+    """
+).execute_if(dialect="postgresql")
+
+_COMPLETED_EXPORT_IMMUTABILITY_TRIGGER = DDL(
+    """
+    CREATE TRIGGER trg_dataset_exports_completed_immutable
+    BEFORE UPDATE ON dataset_exports
+    FOR EACH ROW
+    EXECUTE FUNCTION prevent_completed_dataset_export_mutation();
+    """
+).execute_if(dialect="postgresql")
+
+_DROP_COMPLETED_EXPORT_IMMUTABILITY_FUNCTION = DDL(
+    "DROP FUNCTION IF EXISTS prevent_completed_dataset_export_mutation()"
+).execute_if(dialect="postgresql")
+
+event.listen(
+    DatasetExport.__table__,
+    "after_create",
+    _COMPLETED_EXPORT_IMMUTABILITY_FUNCTION,
+)
+event.listen(
+    DatasetExport.__table__,
+    "after_create",
+    _COMPLETED_EXPORT_IMMUTABILITY_TRIGGER,
+)
+event.listen(
+    DatasetExport.__table__,
+    "after_drop",
+    _DROP_COMPLETED_EXPORT_IMMUTABILITY_FUNCTION,
+)
